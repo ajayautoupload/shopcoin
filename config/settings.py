@@ -325,3 +325,10 @@ CSRF_FAILURE_VIEW = 'core.views.csrf_failure'
 
 # Email stays local during development unless deployment settings override it.
 EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
+
+
+# WhatsApp Cloud API Configuration
+WHATSAPP_ACCESS_TOKEN = os.environ.get('WHATSAPP_ACCESS_TOKEN', '').strip()
+WHATSAPP_PHONE_NUMBER_ID = os.environ.get('WHATSAPP_PHONE_NUMBER_ID', '').strip()
+WHATSAPP_VERIFY_TOKEN = os.environ.get('WHATSAPP_VERIFY_TOKEN', '').strip()
+META_APP_SECRET = os.environ.get('META_APP_SECRET', '').strip()

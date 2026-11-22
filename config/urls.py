@@ -27,11 +27,11 @@ from core.views import serve_local_media
 urlpatterns = [
     path('admin/', admin_dashboard, name='admin_dashboard'),
     path('admin/', admin.site.urls),
+    path('webhooks/', include('notifications.urls')),
     path('', include('core.urls')),
     path('', include('accounts.urls')),
     path('', include('customers.urls')),
-    path('', include('shops.urls')),
-]
+    path('', include('shops.urls')),]
 
 if not settings.MEDIA_STORAGE_ENABLED:
     media_prefix = urlsplit(settings.MEDIA_URL).path.lstrip('/')
