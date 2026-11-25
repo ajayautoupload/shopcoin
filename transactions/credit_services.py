@@ -63,6 +63,8 @@ def receive_credit_payment(*, shopkeeper, shop, credit_id, amount, payment_refer
     credit = Credit.objects.select_for_update().filter(pk=credit_id, shop=shop).first()
     if credit is None:
         raise ValidationError('Credit entry not found for this shop.')
+    if credit.status == Credit.Status.CANCELLED:
+        raise ValidationError('This credit was cancelled with its bill and cannot receive payment.')
     # Recheck after acquiring the credit row lock so two concurrent submissions
     # using the same reference converge on the first committed payment.
     existing = CreditPayment.objects.select_for_update().filter(payment_reference=reference).select_related('credit').first()
@@ -104,11 +106,12 @@ def receive_credit_payment(*, shopkeeper, shop, credit_id, amount, payment_refer
         bill.paid_amount += amount
         bill.payment_status = Bill.PaymentStatus.PAID if bill.paid_amount == bill.total_amount else Bill.PaymentStatus.PARTIAL
         bill.coins_earned += coins
+        bill.coin_rule = rule
         if coins:
             bill.coin_value_per_coin = rule.coin_value_per_coin
             bill.coin_value_amount += Decimal(coins) * rule.coin_value_per_coin
         bill.wallet_balance_after = wallet.balance
-        bill.save(update_fields=('paid_amount', 'payment_status', 'coins_earned', 'coin_value_per_coin', 'coin_value_amount', 'wallet_balance_after'))
+        bill.save(update_fields=('paid_amount', 'payment_status', 'coins_earned', 'coin_rule', 'coin_value_per_coin', 'coin_value_amount', 'wallet_balance_after'))
     return payment, True
 
 

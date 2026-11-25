@@ -6,12 +6,12 @@ from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods, require_POST
 from accounts.decorators import shopkeeper_required
-from accounts.forms import ShopkeeperCustomerForm, ShopkeeperProfileForm
+from accounts.forms import ShopkeeperCustomerEditForm, ShopkeeperCustomerForm, ShopkeeperProfileForm
 from accounts.models import CustomerProfile
 from offers.models import ShopAd
 from .forms import ProductForm, ShopAdForm, ShopForm
 from .models import Product, Shop
-from accounts.services import create_customer_for_shopkeeper
+from accounts.services import create_customer_for_shopkeeper, deactivate_customer_account
 from .access import get_current_shopkeeper_shop, is_approved_shop, shop_is_owned_by
 from django.utils import timezone
 from decimal import Decimal
@@ -35,6 +35,18 @@ def dashboard(request):
     today_sales = today_bills.aggregate(amount=Coalesce(Sum('total_amount'), Decimal('0.00'), output_field=DecimalField(max_digits=12, decimal_places=2)))['amount'] if shop else Decimal('0.00')
     coins_issued = today_bills.aggregate(coins=Coalesce(Sum('coins_earned'), Value(0)))['coins'] if shop else 0
     return render(request, 'shopkeeper/dashboard.html', {'shop': shop, 'products': products, 'ads': ads, 'today_sales': today_sales, 'coins_issued': coins_issued})
+
+
+@shopkeeper_required
+def business_analytics(request):
+    shop = get_current_shopkeeper_shop(request.user)
+    if shop is None:
+        messages.info(request, 'Create your shop profile to view business analytics.')
+        return redirect('shops:dashboard')
+    from .analytics import build_shop_analytics
+    return render(request, 'shopkeeper/analytics.html', {
+        'shop': shop, 'analytics': build_shop_analytics(shop, request),
+    })
 
 
 @shopkeeper_required
@@ -392,21 +404,25 @@ def create_bill_for_customer(request, customer_id):
 @shopkeeper_required
 def bill_detail(request, bill_id):
     shop = get_current_shopkeeper_shop(request.user)
-    bill = get_object_or_404(Bill.objects.select_related('shop', 'customer__user', 'coin_rule').prefetch_related('items', 'applied_redemptions', 'payments__coin_ledger', 'payments__reversal', 'credits__payments__coin_ledger', 'credits__payments__reversal'), pk=bill_id, shop=shop)
+    bill = get_object_or_404(Bill.objects.select_related('shop', 'customer__user', 'coin_rule').prefetch_related('items', 'applied_redemptions', 'edit_history', 'payments__coin_ledger', 'payments__reversal', 'credits__payments__coin_ledger', 'credits__payments__reversal'), pk=bill_id, shop=shop)
     payment_history = [{'payment': payment, 'is_credit_payment': False} for payment in bill.payments.all()]
     for credit in bill.credits.all():
         payment_history.extend({'payment': payment, 'is_credit_payment': True} for payment in credit.payments.all())
     payment_history.sort(key=lambda item: item['payment'].created_at)
     redemption_request = CoinRedemptionRequest.objects.filter(requested_bill=bill).first()
-    redemption_expired = bool(
-        redemption_request
-        and redemption_request.status in (CoinRedemptionRequest.Status.PENDING_CUSTOMER, CoinRedemptionRequest.Status.PENDING_SHOPKEEPER)
-        and redemption_request.expires_at <= timezone.now()
-    )
     edit_deadline = bill.issued_at + timedelta(minutes=10)
     can_edit_bill = bill.created_by_id == request.user.pk and timezone.now() < edit_deadline and bill.status == Bill.Status.COMPLETED
-    redemption_final_amount = bill.total_amount - redemption_request.reward_value if redemption_request and bill.status == Bill.Status.PENDING_REDEMPTION else None
-    return render(request, 'shopkeeper/bill_detail.html', {'bill': bill, 'audience': 'shopkeeper', 'payment_history': payment_history, 'can_edit_bill': can_edit_bill, 'edit_deadline': edit_deadline, 'redemption_request': redemption_request, 'redemption_expired': redemption_expired, 'redemption_final_amount': redemption_final_amount})
+    legacy_redemption_pending = bool(
+        redemption_request
+        and bill.status == Bill.Status.PENDING_REDEMPTION
+        and redemption_request.status in (
+            CoinRedemptionRequest.Status.PENDING_CUSTOMER,
+            CoinRedemptionRequest.Status.PENDING_SHOPKEEPER,
+            CoinRedemptionRequest.Status.EXPIRED,
+            CoinRedemptionRequest.Status.REJECTED,
+        )
+    )
+    return render(request, 'shopkeeper/bill_detail.html', {'bill': bill, 'audience': 'shopkeeper', 'payment_history': payment_history, 'can_edit_bill': can_edit_bill, 'edit_deadline': edit_deadline, 'redemption_request': redemption_request, 'legacy_redemption_pending': legacy_redemption_pending, 'edit_history': bill.edit_history.all()})
 
 
 @shopkeeper_required
@@ -416,7 +432,7 @@ def bill_edit(request, bill_id):
     from transactions.services_bill_edit import edit_bill
 
     bill = get_object_or_404(
-        Bill.objects.select_related('shop', 'customer__user').prefetch_related('items'),
+        Bill.objects.select_related('shop', 'customer__user').prefetch_related('items', 'edit_history'),
         pk=bill_id, shop__owner=request.user,
     )
     if not shop_is_owned_by(request.user, bill.shop) or bill.created_by_id != request.user.pk:
@@ -432,7 +448,7 @@ def bill_edit(request, bill_id):
         for item in bill.items.all()
     ]
     if request.method == 'POST':
-        form = BillEditForm(request.POST)
+        form = BillEditForm(request.POST, bill_total=bill.total_amount)
         item_formset = BillItemFormSet(request.POST, prefix='items', form_kwargs={'shop': bill.shop})
         if form.is_valid() and item_formset.is_valid():
             active_items = [item.cleaned_data for item in item_formset.forms if item.cleaned_data and not item.cleaned_data.get('DELETE')]
@@ -443,19 +459,42 @@ def bill_edit(request, bill_id):
                     edit_bill(
                         bill_id=bill.pk, actor=request.user, shop=bill.shop,
                         reason=form.cleaned_data['reason'], discount=form.cleaned_data.get('discount') or Decimal('0.00'),
+                        discount_mode=form.cleaned_data.get('discount_mode') or 'fixed',
                         items=active_items,
+                        paid_amount=form.cleaned_data.get('paid_amount'),
                     )
                 except ValidationError as error:
                     form.add_error(None, '; '.join(error.messages))
                 else:
                     messages.success(request, f'Bill {bill.bill_number} was updated.')
-                    return redirect('shops:bill_detail', bill_id=bill.pk)
+                    return redirect('shops:sales')
     else:
-        form = BillEditForm(initial={'discount': bill.merchant_discount})
+        form = BillEditForm(initial={'discount': bill.merchant_discount, 'discount_mode': 'fixed', 'paid_amount': bill.paid_amount}, bill_total=bill.total_amount)
         item_formset = BillItemFormSet(prefix='items', initial=initial_items, form_kwargs={'shop': bill.shop})
     return render(request, 'shopkeeper/bill_edit.html', {
         'bill': bill, 'form': form, 'item_formset': item_formset, 'edit_deadline': deadline,
+        'catalog_products': list(Product.objects.filter(shop=bill.shop, is_active=True).values('id', 'name', 'discount_price', 'price')),
     })
+
+
+@shopkeeper_required
+@require_http_methods(['GET', 'POST'])
+def bill_delete(request, bill_id):
+    shop = get_current_shopkeeper_shop(request.user)
+    bill = get_object_or_404(Bill.objects.select_related('customer'), pk=bill_id, shop=shop)
+    if request.method == 'POST':
+        from transactions.bill_management import cancel_bill_with_reversals
+        try:
+            cancel_bill_with_reversals(bill_id=bill.pk, actor=request.user, shop=shop)
+        except ValidationError as error:
+            for message in error.messages:
+                messages.error(request, message)
+        else:
+            messages.success(request, f'Bill {bill.bill_number} was cancelled. Payment and coin reversals were recorded in the audit history.')
+            return redirect('shops:customer_detail', customer_id=bill.customer_id)
+    bill.refresh_from_db()
+    can_delete = bill.status == Bill.Status.COMPLETED
+    return render(request, 'shopkeeper/bill_confirm_delete.html', {'bill': bill, 'can_delete': can_delete})
 
 
 @shopkeeper_required
@@ -466,7 +505,12 @@ def customer_detail(request, customer_id):
         connected_shop=shop, is_deleted=False, user__is_active=True,
         user__profile__role='CUSTOMER', user__profile__is_deleted=False,
     )
-    bills = Bill.objects.filter(shop=shop, customer=customer).prefetch_related('items')
+    bills = Bill.objects.filter(shop=shop, customer=customer).prefetch_related('items', 'edit_history')
+    for bill in bills:
+        bill.can_shopkeeper_edit = (
+            bill.created_by_id == request.user.pk and bill.status == Bill.Status.COMPLETED
+            and timezone.now() < bill.issued_at + timedelta(minutes=10)
+        )
     coin_summary = get_customer_coin_summary(customer, shop)
     wallet = coin_summary['wallet']
     summary = {
@@ -486,6 +530,39 @@ def customer_detail(request, customer_id):
 
 
 @shopkeeper_required
+@require_http_methods(['GET', 'POST'])
+def customer_edit(request, customer_id):
+    shop = get_current_shopkeeper_shop(request.user)
+    customer = get_object_or_404(
+        CustomerProfile.objects.select_related('user'), pk=customer_id,
+        connected_shop=shop, is_deleted=False, user__is_active=True,
+        user__profile__role='CUSTOMER', user__profile__is_deleted=False,
+    )
+    form = ShopkeeperCustomerEditForm(request.POST or None, request.FILES or None, instance=customer, user=customer.user, shop=shop)
+    if request.method == 'POST' and form.is_valid():
+        form.save()
+        messages.success(request, 'Customer details were updated. Purchase history and coin balance were preserved.')
+        return redirect('shops:customer_detail', customer_id=customer.pk)
+    return render(request, 'shopkeeper/customer_edit.html', {'shop': shop, 'customer': customer, 'form': form})
+
+
+@shopkeeper_required
+@require_http_methods(['GET', 'POST'])
+def customer_delete(request, customer_id):
+    shop = get_current_shopkeeper_shop(request.user)
+    customer = get_object_or_404(
+        CustomerProfile.objects.select_related('user'), pk=customer_id,
+        connected_shop=shop, is_deleted=False, user__is_active=True,
+        user__profile__role='CUSTOMER', user__profile__is_deleted=False,
+    )
+    if request.method == 'POST':
+        deactivate_customer_account(customer.user)
+        messages.success(request, 'Customer account deactivated. Bills and transaction history have been retained.')
+        return redirect('shops:customers')
+    return render(request, 'shopkeeper/customer_confirm_delete.html', {'shop': shop, 'customer': customer})
+
+
+@shopkeeper_required
 @require_POST
 def resolve_legacy_bill_redemption(request, request_id):
     shop = get_current_shopkeeper_shop(request.user)
@@ -493,19 +570,16 @@ def resolve_legacy_bill_redemption(request, request_id):
     if redemption_request.requested_bill_id is None:
         from django.http import Http404
         raise Http404
-    from transactions.redemption_services import finalize_bill_redemption
+    from transactions.redemption_services import finalize_legacy_bill_without_redemption
     try:
-        bill, redemption = finalize_bill_redemption(
+        bill, _ = finalize_legacy_bill_without_redemption(
             request_obj=redemption_request, shopkeeper=request.user, shop=shop,
         )
     except ValidationError as error:
         for message in error.messages:
             messages.error(request, message)
     else:
-        if redemption:
-            messages.success(request, f'{redemption.coins_redeemed} coins redeemed for ₹{redemption.reward_value}.')
-        else:
-            messages.info(request, 'The legacy redemption request expired. The bill was finalized without coin discount.')
+        messages.info(request, 'The legacy bill was finalized without coin redemption. No coins were deducted.')
         if bill:
             return redirect('shops:bill_detail', bill_id=bill.pk)
     return redirect('shops:bill_detail', bill_id=redemption_request.requested_bill_id)

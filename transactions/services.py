@@ -18,7 +18,10 @@ from wallet.services import (
     get_coin_source_summary, redeem_customer_coins,
 )
 
-from .models import Bill, BillItem, BillPayment, Credit
+from .models import (
+    Bill, BillItem, BillPayment, BillPaymentReversal, Credit,
+    CreditPaymentReversal,
+)
 
 
 CENT = Decimal('0.01')
@@ -285,8 +288,8 @@ def set_bill_status(*, bill_id, status):
         bill.status = Bill.Status.CANCELLED
         bill.save(update_fields=('status',))
         if request_obj:
-            from notifications.services import create_bill_redemption_notification
-            create_bill_redemption_notification(redemption_request=request_obj, event='cancelled')
+            from notifications.services import create_legacy_redemption_cancelled_notification
+            create_legacy_redemption_cancelled_notification(redemption_request=request_obj)
         return bill, True
     if bill.status != Bill.Status.COMPLETED:
         raise ValidationError('A cancelled or refunded bill cannot be changed again.')
@@ -302,6 +305,13 @@ def set_bill_status(*, bill_id, status):
         wallet=wallet, bill=bill, entry_type=CoinLedger.EntryType.EARN,
         coin_source=CoinLedger.Source.PURCHASE, is_reversed=False,
     )
+    reversed_bill_entries = BillPaymentReversal.objects.filter(
+        payment__bill=bill, payment__coin_ledger__isnull=False,
+    ).values('payment__coin_ledger_id')
+    reversed_credit_entries = CreditPaymentReversal.objects.filter(
+        payment__credit__bill=bill, payment__coin_ledger__isnull=False,
+    ).values('payment__coin_ledger_id')
+    purchase_entries = purchase_entries.exclude(pk__in=reversed_bill_entries).exclude(pk__in=reversed_credit_entries)
     coins_to_reverse = sum(purchase_entries.values_list('coin_delta', flat=True))
     source_totals = get_coin_source_summary(wallet)
     if coins_to_reverse > source_totals[CoinLedger.Source.PURCHASE]['coins']:
@@ -323,6 +333,8 @@ def set_bill_status(*, bill_id, status):
     purchase_entries.update(is_reversed=True)
     get_coin_source_summary(wallet)
     wallet.refresh_from_db(fields=('balance',))
+    if status == Bill.Status.CANCELLED:
+        Credit.objects.select_for_update().filter(bill=bill, paid_amount=0).update(status=Credit.Status.CANCELLED)
     bill.status = status
     bill.save(update_fields=('status',))
     return bill, True

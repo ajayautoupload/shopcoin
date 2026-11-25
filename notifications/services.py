@@ -1,7 +1,9 @@
 from decimal import Decimal
+from datetime import timedelta
 
 from django.urls import reverse
 from django.utils import timezone
+from django.db.models import F
 
 from .models import InAppNotification
 
@@ -143,89 +145,57 @@ def create_purchase_thank_you_notification(*, bill):
     )[0]
 
 
-def create_bill_redemption_notification(*, redemption_request, event):
-    """Create one customer-only notification for a bill redemption transition."""
+def create_legacy_redemption_cancelled_notification(*, redemption_request):
+    """Notify about cancellation of a historical approval-era bill request."""
     customer = redemption_request.customer
-    if not customer.notifications_enabled:
-        return None
-
     bill = redemption_request.requested_bill
-    if bill is None:
+    if not customer.notifications_enabled or bill is None:
         return None
-    profile = getattr(customer.user, 'profile', None)
-    language = profile.preferred_language if profile and profile.preferred_language == 'hi' else 'en'
-    shop_name = redemption_request.shop.name
-    shop_discount = bill.merchant_discount
-    original_payable = bill.subtotal - shop_discount
-    if event == 'completed':
-        final_amount = bill.total_amount
-        final_label_en, final_label_hi = 'Final payable', 'अंतिम देय राशि'
-    elif event in ('rejected', 'expired'):
-        final_amount = original_payable
-        final_label_en, final_label_hi = 'Payable without coin redemption', 'कॉइन रिडेम्पशन के बिना देय राशि'
-    elif event == 'cancelled':
-        final_amount = None
-        final_label_en = final_label_hi = None
-    else:
-        final_amount = original_payable - redemption_request.reward_value
-        final_label_en, final_label_hi = 'Proposed final payable', 'प्रस्तावित अंतिम देय राशि'
-    details_en = (
-        f'Shop: {shop_name}\nBill number: {bill.bill_number}\n'
-        f'Original amount: ₹{bill.subtotal:.2f}\nShop discount: ₹{shop_discount:.2f}\n'
-        f'Selected coins: {redemption_request.coins_requested}\n'
-        f'Actual coin value / discount: ₹{redemption_request.reward_value:.2f}'
-    )
-    details_hi = (
-        f'दुकान: {shop_name}\nबिल नंबर: {bill.bill_number}\n'
-        f'मूल राशि: ₹{bill.subtotal:.2f}\nदुकान की छूट: ₹{shop_discount:.2f}\n'
-        f'चुने गए कॉइन: {redemption_request.coins_requested}\n'
-        f'कॉइन का वास्तविक मूल्य / छूट: ₹{redemption_request.reward_value:.2f}'
-    )
-    if final_amount is not None:
-        details_en += f'\n{final_label_en}: ₹{final_amount:.2f}'
-        details_hi += f'\n{final_label_hi}: ₹{final_amount:.2f}'
-    if event == 'requested':
-        title_en, title_hi = 'ShopCoin redemption approval needed', 'शॉपकॉइन रिडेम्पशन की पुष्टि आवश्यक'
-        body_en, body_hi = 'Please review and approve or reject this request. Coins are not deducted until you approve and the shopkeeper confirms.', 'कृपया अनुरोध देखकर स्वीकार या अस्वीकार करें। आपकी पुष्टि और दुकानदार की अंतिम पुष्टि से पहले कॉइन नहीं कटेंगे।'
-    elif event == 'approved':
-        title_en, title_hi = 'Redemption approved by you', 'आपने रिडेम्पशन स्वीकार किया'
-        body_en, body_hi = 'Your approval is recorded. The shopkeeper must confirm before coins are deducted and this bill is finalized.', 'आपकी पुष्टि दर्ज है। कॉइन कटने और बिल पूरा होने से पहले दुकानदार की अंतिम पुष्टि ज़रूरी है।'
-    elif event == 'rejected':
-        title_en, title_hi = 'Redemption request rejected', 'रिडेम्पशन अनुरोध अस्वीकार'
-        body_en, body_hi = 'The bill will be finalized without this coin discount. No coins were deducted.', 'बिल इस कॉइन छूट के बिना पूरा किया जाएगा। कोई कॉइन नहीं काटा गया।'
-    elif event == 'completed':
-        title_en, title_hi = 'ShopCoin redemption confirmed', 'शॉपकॉइन रिडेम्पशन पूरा हुआ'
-        body_en, body_hi = 'The shopkeeper confirmed. Coins were deducted and the bill was finalized.', 'दुकानदार ने पुष्टि कर दी। कॉइन काटे गए और बिल पूरा हुआ।'
-    elif event == 'expired':
-        title_en, title_hi = 'Redemption request expired', 'रिडेम्पशन अनुरोध की समय-सीमा समाप्त'
-        body_en, body_hi = 'No coins were deducted. The shopkeeper can finalize the bill without this redemption.', 'कोई कॉइन नहीं काटा गया। दुकानदार इस रिडेम्पशन के बिना बिल पूरा कर सकता है।'
-    elif event == 'cancelled':
-        title_en, title_hi = 'Redemption bill cancelled', 'रिडेम्पशन वाला बिल रद्द हुआ'
-        body_en, body_hi = 'The bill was cancelled. No coins were deducted.', 'बिल रद्द कर दिया गया। कोई कॉइन नहीं काटा गया।'
-    else:
-        raise ValueError(f'Unsupported bill redemption notification event: {event}')
 
-    from django.urls import reverse
+    profile = getattr(customer.user, 'profile', None)
+    hindi = profile and profile.preferred_language == 'hi'
+    if hindi:
+        title = 'पुराने बिल का कॉइन अनुरोध रद्द हुआ'
+        message = '\n'.join((
+            f'दुकान: {redemption_request.shop.name}',
+            f'बिल नंबर: {bill.bill_number}',
+            'पुराने अनुरोध को बिना कॉइन काटे रद्द किया गया।',
+        ))
+    else:
+        title = 'Legacy bill coin request cancelled'
+        message = '\n'.join((
+            f'Shop: {redemption_request.shop.name}',
+            f'Bill number: {bill.bill_number}',
+            'The historical request was cancelled without deducting coins.',
+        ))
 
     return InAppNotification.objects.get_or_create(
-        event_key=f'bill-redemption:{redemption_request.pk}:{event}',
+        event_key=f'bill-redemption-legacy-cancelled:{redemption_request.pk}',
         defaults={
             'user_id': customer.user_id,
             'redemption_request': redemption_request,
-            'title': title_hi if language == 'hi' else title_en,
-            'message': '\n'.join((details_hi, body_hi)) if language == 'hi' else '\n'.join((details_en, body_en)),
+            'title': title,
+            'message': message,
             'url': reverse('customers:bill_detail', args=(bill.pk,)),
         },
     )[0]
 
-
 def _format_bill_snapshot(snapshot, language):
+    merchant_discount = snapshot.get('merchant_discount', snapshot.get('discount', '0.00'))
+    redemption_discount = snapshot.get('coin_redemption_discount', '0.00')
+    remaining = snapshot.get('remaining_amount', '0.00')
+    payment_status = snapshot.get('payment_status', '')
+    coins_earned = snapshot.get('coins_earned', 0)
+    coin_value_amount = snapshot.get('coin_value_amount', '0.00')
     if language == 'hi':
         lines = [
             f"उप-योग: ₹{snapshot['subtotal']}",
-            f"छूट: ₹{snapshot['discount']}",
-            f"कुल राशि: ₹{snapshot['total_amount']}",
+            f"दुकान की छूट: ₹{merchant_discount}",
+            f"कॉइन छूट: ₹{redemption_discount}",
+            f"अंतिम कुल: ₹{snapshot['total_amount']}",
             f"भुगतान: ₹{snapshot['paid_amount']}",
+            f"बाकी: ₹{remaining} · स्थिति: {payment_status}",
+            f"Purchase Coins: {coins_earned} · सुरक्षित मूल्य ₹{coin_value_amount}",
             'सामान:',
         ]
         lines.extend(
@@ -235,9 +205,12 @@ def _format_bill_snapshot(snapshot, language):
     else:
         lines = [
             f"Subtotal: ₹{snapshot['subtotal']}",
-            f"Discount: ₹{snapshot['discount']}",
-            f"Total amount: ₹{snapshot['total_amount']}",
+            f"Shop discount: ₹{merchant_discount}",
+            f"Coin redemption discount: ₹{redemption_discount}",
+            f"Final total: ₹{snapshot['total_amount']}",
             f"Paid: ₹{snapshot['paid_amount']}",
+            f"Remaining: ₹{remaining} · status: {payment_status}",
+            f"Purchase Coins: {coins_earned} · saved value ₹{coin_value_amount}",
             'Items:',
         ]
         lines.extend(
@@ -293,3 +266,65 @@ def create_bill_edit_notification(*, bill, history):
             'url': reverse('customers:bill_detail', args=(bill.pk,)),
         },
     )[0]
+
+
+def send_due_shopcoin_reminders(*, now=None):
+    """Create idempotent one-month shopping and weekly outstanding-Udhar notices.
+
+    Invoke from a daily scheduler. Notifications are scoped to each recipient
+    and honor the customer's notification preference.
+    """
+    from transactions.models import Bill, Credit
+
+    now = now or timezone.now()
+    month_cutoff = now - timedelta(days=30)
+    created = 0
+    bills = Bill.objects.filter(
+        status=Bill.Status.COMPLETED, issued_at__lte=month_cutoff,
+        customer__notifications_enabled=True,
+    ).select_related('customer__user', 'shop')
+    for bill in bills.iterator():
+        profile = getattr(bill.customer.user, 'profile', None)
+        hindi = bool(profile and profile.preferred_language == 'hi')
+        if hindi:
+            title = f'{bill.shop.name} से फिर खरीदारी करें'
+            message = (f'{bill.shop.name} से आपकी खरीदारी को एक महीना हो गया है। '
+                       f'आपका बिल {bill.bill_number} था। दुकान पर उपलब्ध वास्तविक ShopCoin लाभ और ऑफ़र देखें।')
+        else:
+            title = f'Time to visit {bill.shop.name} again'
+            message = (f'It has been a month since your purchase at {bill.shop.name}. '
+                       f'Your bill was {bill.bill_number}. Check the shop for currently available ShopCoin benefits and offers.')
+        _, was_created = InAppNotification.objects.get_or_create(
+            event_key=f'shop-reengagement:{bill.pk}',
+            defaults={'user_id': bill.customer.user_id, 'title': title, 'message': message,
+                      'url': reverse('customers:bill_detail', args=(bill.pk,))},
+        )
+        created += int(was_created)
+
+    week_key = now.isocalendar()
+    week = f'{week_key.year}-{week_key.week:02d}'
+    credits = Credit.objects.filter(
+        status__in=(Credit.Status.UNPAID, Credit.Status.PARTIAL),
+        original_amount__gt=F('paid_amount'), customer__notifications_enabled=True,
+    ).select_related('customer__user', 'shop', 'bill')
+    for credit in credits.iterator():
+        if credit.remaining_amount <= 0:
+            continue
+        profile = getattr(credit.customer.user, 'profile', None)
+        hindi = bool(profile and profile.preferred_language == 'hi')
+        bill_number = credit.bill.bill_number if credit.bill_id else (credit.reference or str(credit.pk))
+        if hindi:
+            title = f'{credit.shop.name} का उधार बाकी है'
+            message = (f'बिल/संदर्भ {bill_number} पर ₹{credit.remaining_amount:.2f} उधार बाकी है। '
+                       f'भुगतान या जानकारी के लिए {credit.shop.name} से संपर्क करें।')
+        else:
+            title = f'Outstanding balance at {credit.shop.name}'
+            message = (f'₹{credit.remaining_amount:.2f} remains due for bill/reference {bill_number}. '
+                       f'Please contact {credit.shop.name} to arrange or discuss payment.')
+        _, was_created = InAppNotification.objects.get_or_create(
+            event_key=f'udhar-reminder:{credit.pk}:{week}',
+            defaults={'user_id': credit.customer.user_id, 'title': title, 'message': message,
+                      'url': reverse('customers:bill_detail', args=(credit.bill_id,)) if credit.bill_id else reverse('customers:history')},
+        )
+        created += int(was_created)
+    return created

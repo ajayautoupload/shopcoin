@@ -7,7 +7,7 @@ from django.db.models import Count, Q, Sum
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
-from .models import CoinLedger, CoinRedemption, CoinRedemptionRequest, CoinRule, Wallet, WebsiteEngagement, WebsiteEngagementStats
+from .models import CoinLedger, CoinRedemption, CoinRule, Wallet, WebsiteEngagement, WebsiteEngagementStats
 
 COIN_SLAB_THRESHOLDS = (0, 100, 500)
 COINS_PER_HUNDRED = Decimal('100')
@@ -294,27 +294,8 @@ def redeem_customer_coins(*, shopkeeper, shop, customer_id, idempotency_key, con
     return redemption, True
 
 
-def _available_bill_redemption_summary(*, customer, shop, exclude_request_id=None):
-    from django.db.models import Sum
-
+def _available_bill_redemption_summary(*, customer, shop):
     summary = get_customer_coin_summary(customer, shop)
-    active = CoinRedemptionRequest.objects.filter(
-        customer=customer, requested_bill__isnull=False,
-        status__in=(CoinRedemptionRequest.Status.PENDING_CUSTOMER, CoinRedemptionRequest.Status.PENDING_SHOPKEEPER),
-        expires_at__gt=timezone.now(),
-    )
-    if exclude_request_id:
-        active = active.exclude(pk=exclude_request_id)
-    reserved = active.aggregate(
-        purchase_coins=Sum('purchase_coins_requested'),
-        website_coins=Sum('website_coins_requested'),
-        purchase_value=Sum('purchase_reward_value'),
-        website_value=Sum('website_reward_value'),
-    )
-    summary['purchase_coins'] = max(0, summary['purchase_coins'] - (reserved['purchase_coins'] or 0))
-    summary['purchase_reward_value'] = max(Decimal('0.00'), summary['purchase_reward_value'] - (reserved['purchase_value'] or Decimal('0.00')))
-    summary['website_coins'] = max(0, summary['website_coins'] - (reserved['website_coins'] or 0))
-    summary['website_reward_value'] = max(Decimal('0.00'), summary['website_reward_value'] - (reserved['website_value'] or Decimal('0.00')))
     eligible_website = summary['website_coins'] if summary['website_redeemable'] else 0
     summary['redeemable_coins'] = summary['purchase_coins'] + eligible_website
     summary['redeemable_reward_value'] = (

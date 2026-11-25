@@ -1,0 +1,125 @@
+/* Shared alignment and contrast fixes for existing ShopCoin controls. */
+.btn-brand,
+.btn-brand:visited,
+.btn-brand:hover,
+.btn-brand:focus,
+.btn-brand:active,
+.btn-success,
+.btn-success:hover,
+.btn-success:focus,
+.btn-success:active {
+  color: #fff !important;
+}
+
+.btn-brand:hover,
+.btn-brand:focus-visible,
+.btn-success:hover,
+.btn-success:focus-visible {
+  filter: brightness(.92);
+}
+
+.btn-brand:focus-visible,
+.btn-success:focus-visible,
+.btn-outline-brand:focus-visible,
+.btn-outline-danger:focus-visible {
+  outline: 3px solid rgba(20, 116, 93, .32);
+  outline-offset: 2px;
+}
+
+.avatar-link,
+.brand-mark,
+.feature-icon,
+.balance-icon,
+.empty-state > span,
+.metric-icon,
+.profile-avatar,
+.top-icon,
+.ad-mini-icon,
+.shop-icon,
+.profile-avatar-large,
+.shop-page-mark,
+.notification-bell,
+.landing-float-icon,
+.landing-benefit-icon,
+.landing-step-icon,
+.landing-rules-mark,
+.wallet-coin-mark,
+.wallet-source-icon,
+.activity-card-icon,
+.offer-mark,
+.earn-steps article > span {
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+
+.customer-list-avatar i,
+.avatar-link i,
+.brand-mark i,
+.feature-icon i,
+.balance-icon i,
+.empty-state > span i,
+.metric-icon i,
+.profile-avatar i,
+.top-icon i,
+.ad-mini-icon i,
+.shop-icon i,
+.landing-float-icon i,
+.landing-benefit-icon i,
+.landing-step-icon i,
+.landing-rules-mark i,
+.wallet-coin-mark i,
+.wallet-source-icon i,
+.activity-card-icon i,
+.offer-mark i,
+.earn-steps article > span i {
+  display: block;
+  margin: 0;
+  line-height: 1;
+}
+
+.notification-bell > i {
+  display: block;
+  margin: 0;
+  line-height: 1;
+}
+
+.customer-list-avatar {
+  overflow: hidden;
+}
+
+.business-analytics { max-width: 1180px; }
+.analytics-section { margin-top: 1.25rem; }
+.analytics-section h2 { margin: 0 0 .7rem; font-size: 1.05rem; font-weight: 750; }
+.analytics-filters,
+.analytics-chart-panel { border: 1px solid var(--line); border-radius: 18px; background: #fff; }
+.analytics-filters { display: grid; grid-template-columns: minmax(160px, 1.2fr) minmax(140px, 1fr) minmax(140px, 1fr) auto; align-items: end; gap: .8rem; }
+.analytics-filters label,
+.analytics-chart-controls label { display: grid; gap: .35rem; margin: 0; min-width: 0; }
+.analytics-filters label > span,
+.analytics-chart-controls label > span { color: var(--muted); font-size: .76rem; font-weight: 650; }
+.analytics-filters .btn { min-height: 48px; }
+.analytics-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .7rem; }
+.analytics-cards article { display: flex; flex-direction: column; min-width: 0; padding: .9rem; border: 1px solid var(--line); border-radius: 14px; background: #fff; }
+.analytics-cards article > span,
+.analytics-cards article > small { color: var(--muted); font-size: .75rem; }
+.analytics-cards article > strong { margin-top: .25rem; font-size: clamp(1.05rem, 2.4vw, 1.45rem); overflow-wrap: anywhere; }
+.analytics-chart-panel { margin-top: 1.25rem; padding: 1.1rem; }
+.analytics-chart-controls { display: grid; grid-template-columns: 1.5fr repeat(3, minmax(120px, 1fr)); gap: .7rem; margin-bottom: 1rem; }
+.analytics-chart-panel h2 { font-size: 1.05rem; font-weight: 750; }
+.analytics-canvas-wrap { position: relative; height: min(54vh, 420px); min-height: 260px; margin: .5rem 0 1rem; }
+
+@media (max-width: 760px) {
+  .analytics-filters { grid-template-columns: 1fr 1fr; }
+  .analytics-filters label:first-child { grid-column: span 2; }
+  .analytics-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; }
+  .analytics-cards article { padding: .75rem; }
+  .analytics-chart-controls { grid-template-columns: 1fr 1fr; }
+  .analytics-chart-controls label:first-child { grid-column: span 2; }
+}
+
+@media (max-width: 380px) {
+  .analytics-filters { grid-template-columns: 1fr; }
+  .analytics-filters label:first-child { grid-column: auto; }
+  .analytics-chart-controls { grid-template-columns: 1fr; }
+  .analytics-chart-controls label:first-child { grid-column: auto; }
+}

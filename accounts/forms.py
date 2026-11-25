@@ -150,6 +150,40 @@ class ShopkeeperCustomerForm(forms.Form):
         return cleaned
 
 
+class ShopkeeperCustomerEditForm(forms.ModelForm):
+    first_name = forms.CharField(max_length=150, label='First name')
+    last_name = forms.CharField(max_length=150, required=False, label='Last name')
+    email = forms.EmailField(required=False, label='Email')
+
+    class Meta:
+        model = CustomerProfile
+        fields = ('phone', 'image', 'address', 'city', 'state', 'pincode')
+
+    def __init__(self, *args, user, shop, **kwargs):
+        self.user = user
+        self.shop = shop
+        super().__init__(*args, **kwargs)
+        self.fields['first_name'].initial = user.first_name
+        self.fields['last_name'].initial = user.last_name
+        self.fields['email'].initial = user.email
+
+    def clean_phone(self):
+        phone = self.cleaned_data['phone']
+        if phone and CustomerProfile.objects.filter(phone=phone, is_deleted=False).exclude(pk=self.instance.pk).exists():
+            raise forms.ValidationError('This mobile number is already used by another active customer.')
+        return phone
+
+    @transaction.atomic
+    def save(self, commit=True):
+        customer = super().save(commit=commit)
+        if commit:
+            self.user.first_name = self.cleaned_data['first_name'].strip()
+            self.user.last_name = self.cleaned_data['last_name'].strip()
+            self.user.email = (self.cleaned_data.get('email') or '').strip().lower()
+            self.user.save(update_fields=('first_name', 'last_name', 'email'))
+        return customer
+
+
 class CustomerProfileForm(forms.ModelForm):
     first_name = forms.CharField(max_length=150)
     last_name = forms.CharField(max_length=150, required=False)

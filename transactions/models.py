@@ -142,6 +142,7 @@ class Credit(models.Model):
         UNPAID = 'UNPAID', 'Unpaid'
         PARTIAL = 'PARTIAL', 'Partially paid'
         PAID = 'PAID', 'Paid'
+        CANCELLED = 'CANCELLED', 'Cancelled'
 
     shop = models.ForeignKey('shops.Shop', on_delete=models.CASCADE, related_name='credits')
     customer = models.ForeignKey('accounts.CustomerProfile', on_delete=models.CASCADE, related_name='credits')

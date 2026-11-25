@@ -7,33 +7,102 @@
     <span class="eyebrow">{{ bill.shop.name }}</span>
     <h1 class="h3">Edit bill {{ bill.bill_number }}</h1>
     <p>Customer: {{ bill.customer.user.get_full_name|default:'Customer' }} · {{ bill.customer.phone }}</p>
-    <p class="text-muted">Edit window closes {{ edit_deadline|date:'d M Y, H:i:s' }}. Final amount must remain ₹{{ bill.total_amount|floatformat:2 }} in this phase.</p>
+    <p class="text-muted">Edit window closes {{ edit_deadline|date:'d M Y, H:i:s' }}. Existing coin redemption remains applied; purchase coins are recalculated from the revised actual payment.</p>
     {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
-    <form method="post" novalidate>
+    <form method="post" id="bill-edit-form" novalidate>
       {% csrf_token %}
       {{ item_formset.management_form }}
-      {% for item_form in item_formset %}
-      <div class="border rounded-4 p-3 mb-3">
-        {% for hidden in item_form.hidden_fields %}{{ hidden }}{% endfor %}
-        {% if item_form.non_field_errors %}<div class="text-danger">{{ item_form.non_field_errors }}</div>{% endif %}
-        <div class="row g-3">
-          <div class="col-12 col-md-4"><label class="form-label">Catalog product (optional)</label>{{ item_form.product }}{{ item_form.product.errors }}</div>
-          <div class="col-12 col-md-4"><label class="form-label">Product name</label>{{ item_form.product_name }}{{ item_form.product_name.errors }}</div>
-          <div class="col-6 col-md-2"><label class="form-label">Quantity</label>{{ item_form.quantity }}{{ item_form.quantity.errors }}</div>
-          <div class="col-6 col-md-2"><label class="form-label">Price (₹)</label>{{ item_form.unit_price }}{{ item_form.unit_price.errors }}</div>
-          <div class="col-12"><label class="form-check-label">{{ item_form.DELETE }} Remove this line</label></div>
+      <div id="bill-item-rows" data-prefix="{{ item_formset.prefix }}">
+        {% for item_form in item_formset %}
+        <div class="bill-edit-item border rounded-4 p-3 mb-3" data-item-row>
+          {% for hidden in item_form.hidden_fields %}{{ hidden }}{% endfor %}
+          {% if item_form.non_field_errors %}<div class="text-danger">{{ item_form.non_field_errors }}</div>{% endif %}
+          <div class="row g-3 align-items-end">
+            <div class="col-12 col-md-4"><label class="form-label">Catalog product (optional)</label>{{ item_form.product }}{{ item_form.product.errors }}</div>
+            <div class="col-12 col-md-4"><label class="form-label">Product name</label>{{ item_form.product_name }}{{ item_form.product_name.errors }}</div>
+            <div class="col-6 col-md-2"><label class="form-label">Quantity</label>{{ item_form.quantity }}{{ item_form.quantity.errors }}</div>
+            <div class="col-6 col-md-2"><label class="form-label">Price (₹)</label>{{ item_form.unit_price }}{{ item_form.unit_price.errors }}</div>
+            <div class="col-12"><label class="form-check-label">{{ item_form.DELETE }} Remove this line</label>{{ item_form.DELETE.errors }}</div>
+          </div>
         </div>
+        {% endfor %}
       </div>
-      {% endfor %}
-      <div class="mb-3"><label class="form-label" for="id_discount">Bill discount (₹)</label>{{ form.discount }}{{ form.discount.errors }}</div>
-      <div class="mb-3"><label class="form-label" for="id_reason">Edit reason (required)</label>{{ form.reason }}{{ form.reason.errors }}</div>
-      <div class="bill-customer-summary mb-3">
-        <p>Current total <strong>₹{{ bill.total_amount|floatformat:2 }}</strong></p>
-        <p>Paid <strong>₹{{ bill.paid_amount|floatformat:2 }}</strong></p>
-        <p>Existing payment, Udhar and coin records are retained.</p>
+      <template id="empty-item-form">{{ item_formset.empty_form.as_p }}</template>
+      <button class="btn btn-outline-brand mb-3" type="button" id="add-bill-item"><i class="fa-solid fa-plus"></i> Add Product</button>
+      <hr>
+      <div class="row g-3">
+        <div class="col-12 col-md-6"><label class="form-label" for="id_discount_mode">Discount type</label>{{ form.discount_mode }}{{ form.discount_mode.errors }}</div>
+        <div class="col-12 col-md-6"><label class="form-label" for="id_discount">Discount amount / percent</label>{{ form.discount }}{{ form.discount.errors }}</div>
+        <div class="col-12 col-md-6"><label class="form-label" for="id_paid_amount">Paid amount (₹)</label>{{ form.paid_amount }}{{ form.paid_amount.errors }}<div class="form-text">Remaining after correction: <strong id="bill-remaining">₹{{ bill.remaining_amount|floatformat:2 }}</strong></div></div>
+        <div class="col-12"><label class="form-label" for="id_reason">Edit reason (required)</label>{{ form.reason }}{{ form.reason.errors }}</div>
+      </div>
+      <div class="bill-customer-summary my-3" aria-live="polite">
+        <p>Updated subtotal <strong>₹<span id="bill-subtotal">{{ bill.subtotal|floatformat:2 }}</span></strong></p>
+        <p>Shop discount <strong>−₹<span id="bill-discount">{{ bill.merchant_discount|floatformat:2 }}</span></strong></p>
+        <p>Existing coin redemption discount <strong>−₹<span id="bill-redemption">{{ bill.coin_redemption_discount|floatformat:2 }}</span></strong></p>
+        <p>Updated final total <strong>₹<span id="bill-total">{{ bill.total_amount|floatformat:2 }}</span></strong></p>
+        <p>Payment and coin corrections retain their audit history.</p>
       </div>
       <div class="d-flex flex-wrap gap-2"><a class="btn btn-outline-brand" href="{% url 'shops:bill_detail' bill.pk %}">Cancel</a><button class="btn btn-brand" type="submit">Save bill correction</button></div>
     </form>
   </section>
 </div>
+{{ catalog_products|json_script:'catalog-products' }}
 {% endblock %}
+{% block extra_js %}<script>
+(() => {
+  const form = document.getElementById('bill-edit-form');
+  const rows = document.getElementById('bill-item-rows');
+  const count = document.getElementById('id_items-TOTAL_FORMS');
+  const addButton = document.getElementById('add-bill-item');
+  const discountInput = document.getElementById('id_discount');
+  const discountMode = document.getElementById('id_discount_mode');
+  const paidInput = document.getElementById('id_paid_amount');
+  const redemption = Number('{{ bill.coin_redemption_discount|floatformat:2 }}');
+  const products = JSON.parse(document.getElementById('catalog-products').textContent);
+  const money = value => (Number.isFinite(value) ? value : 0).toFixed(2);
+  function updateTotals() {
+    let subtotal = 0;
+    rows.querySelectorAll('[data-item-row]').forEach(row => {
+      if (row.querySelector('input[type=checkbox][name$="-DELETE"]')?.checked) return;
+      const qty = Number(row.querySelector('[name$="-quantity"]')?.value) || 0;
+      const price = Number(row.querySelector('[name$="-unit_price"]')?.value) || 0;
+      subtotal += qty * price;
+    });
+    const enteredDiscount = Math.max(0, Number(discountInput.value) || 0);
+    const shopDiscount = discountMode.value === 'percent' ? subtotal * Math.min(enteredDiscount, 100) / 100 : enteredDiscount;
+    const total = Math.max(0, subtotal - shopDiscount - redemption);
+    document.getElementById('bill-subtotal').textContent = money(subtotal);
+    document.getElementById('bill-discount').textContent = money(shopDiscount);
+    document.getElementById('bill-total').textContent = money(total);
+    document.getElementById('bill-remaining').textContent = `₹${money(Math.max(0, total - (Number(paidInput.value) || 0)))}`;
+  }
+  function bindRow(row) {
+    row.querySelectorAll('input,select').forEach(input => input.addEventListener('input', updateTotals));
+    row.querySelectorAll('select.bill-product-select').forEach(select => select.addEventListener('change', () => {
+      const product = products.find(item => String(item.id) === select.value);
+      if (!product) return;
+      const rowEl = select.closest('[data-item-row]');
+      rowEl.querySelector('[name$="-product_name"]').value = product.name;
+      rowEl.querySelector('[name$="-unit_price"]').value = product.discount_price || product.price;
+      updateTotals();
+    }));
+  }
+  addButton.addEventListener('click', () => {
+    const index = Number(count.value);
+    const html = document.getElementById('empty-item-form').innerHTML.replaceAll('__prefix__', index);
+    const wrapper = document.createElement('div');
+    wrapper.className = 'bill-edit-item border rounded-4 p-3 mb-3';
+    wrapper.dataset.itemRow = '';
+    wrapper.innerHTML = html;
+    rows.appendChild(wrapper);
+    count.value = index + 1;
+    bindRow(wrapper);
+    updateTotals();
+  });
+  rows.querySelectorAll('[data-item-row]').forEach(bindRow);
+  [discountInput, discountMode, paidInput].forEach(input => input.addEventListener('input', updateTotals));
+  form.addEventListener('change', updateTotals);
+  updateTotals();
+})();
+</script>{% endblock %}

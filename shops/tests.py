@@ -1,11 +1,14 @@
 from django.contrib.auth import get_user_model
 from datetime import date, timedelta
+from decimal import Decimal
 from io import BytesIO
 from tempfile import gettempdir
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 from accounts.models import CustomerProfile, ShopkeeperProfile, UserProfile
+from transactions.models import Bill, Credit
 from offers.models import ShopAd
 from wallet.models import CoinLedger, CoinRule, CoinValue, Wallet
 from .models import Product, Shop
@@ -239,6 +242,119 @@ class ShopCustomerManagementTests(TestCase):
         self.assertContains(response, 'Total coin value')
         self.assertNotContains(response, 'Earn 50 coins')
         self.assertContains(self.client.get(reverse('shops:dashboard')), 'Coin Rules')
+
+    def test_business_analytics_uses_only_shop_sales_and_customer_records(self):
+        self.client.post(reverse('shops:customer_create'), self.customer_data(phone='9876501240'))
+        customer = CustomerProfile.objects.get(phone='9876501240')
+        today_bill = Bill.objects.create(
+            shop=self.shop, customer=customer, created_by=self.owner,
+            subtotal='500.00', discount='0.00', total_amount='500.00',
+            paid_amount='200.00', payment_status=Bill.PaymentStatus.PARTIAL,
+        )
+        yesterday_bill = Bill.objects.create(
+            shop=self.shop, customer=customer, created_by=self.owner,
+            subtotal='1000.00', discount='0.00', total_amount='1000.00',
+            paid_amount='0.00', payment_status=Bill.PaymentStatus.UNPAID,
+        )
+        Bill.objects.filter(pk=yesterday_bill.pk).update(issued_at=timezone.now() - timedelta(days=1))
+        foreign_customer = CustomerProfile.objects.create(
+            user=User.objects.create_user('other-shop-analytics-customer', password='StrongPass!482'),
+            connected_shop=self.other_shop, phone='9876501242',
+        )
+        Bill.objects.create(
+            shop=self.other_shop, customer=foreign_customer, created_by=self.other_shop.owner,
+            subtotal='9000.00', discount='0.00', total_amount='9000.00',
+            paid_amount='9000.00', payment_status=Bill.PaymentStatus.PAID,
+        )
+        self.client.force_login(self.owner)
+        response = self.client.get(reverse('shops:analytics'))
+        self.assertEqual(response.status_code, 200)
+        report = response.context['analytics']
+        self.assertEqual(report['period_cards']['today']['total'], Decimal('500.00'))
+        self.assertEqual(report['period_cards']['yesterday']['total'], Decimal('1000.00'))
+        self.assertEqual(report['totals']['bills'], 2)
+        self.assertEqual(report['payment_totals']['paid'], Decimal('200.00'))
+        self.assertEqual(report['payment_totals']['outstanding'], Decimal('1300.00'))
+        self.assertEqual(report['payment_totals']['partial_bills'], 1)
+        self.assertEqual(report['payment_totals']['unpaid_bills'], 1)
+        self.assertEqual(report['customer_counts']['returning'], 1)
+        self.assertEqual(sum(report['chart_data']['daily']['sales']), 1500.0)
+        self.assertContains(response, 'Chart type')
+
+    def test_customer_edit_preserves_wallet_and_history_and_validates_duplicate_phone(self):
+        self.client.post(reverse('shops:customer_create'), self.customer_data())
+        customer = CustomerProfile.objects.get(phone='9876501234')
+        wallet = customer.wallet
+        wallet.balance = 7
+        wallet.save(update_fields=('balance', 'updated_at'))
+        CoinLedger.objects.create(
+            wallet=wallet, shop=self.shop, entry_type=CoinLedger.EntryType.ADJUSTMENT,
+            coin_delta=7, balance_before=0, balance_after=7, description='Wallet preservation test',
+        )
+        form_data = {
+            'first_name': 'Neha', 'last_name': 'Singh', 'email': '', 'phone': '9876501200',
+            'address': '22 New Road', 'city': 'Pune', 'state': 'Maharashtra', 'pincode': '411002',
+        }
+        response = self.client.post(reverse('shops:customer_edit', args=[customer.pk]), form_data)
+        self.assertRedirects(response, reverse('shops:customer_detail', args=[customer.pk]))
+        customer.refresh_from_db()
+        customer.user.refresh_from_db()
+        self.assertEqual((customer.user.get_full_name(), customer.phone, customer.address), ('Neha Singh', '9876501200', '22 New Road'))
+        self.assertEqual(Wallet.objects.get(customer=customer).balance, 7)
+        form_data['phone'] = 'invalid'
+        response = self.client.post(reverse('shops:customer_edit', args=[customer.pk]), form_data)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'valid phone number')
+        CustomerProfile.objects.create(
+            user=User.objects.create_user('duplicate-phone-customer', password='StrongPass!482'),
+            connected_shop=self.shop, phone='9876501222',
+        )
+        form_data['phone'] = '9876501222'
+        response = self.client.post(reverse('shops:customer_edit', args=[customer.pk]), form_data)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'already used by another active customer')
+
+    def test_customer_delete_uses_soft_delete_and_keeps_linked_records(self):
+        self.client.post(reverse('shops:customer_create'), self.customer_data())
+        customer = CustomerProfile.objects.get(phone='9876501234')
+        bill = Bill.objects.create(
+            shop=self.shop, customer=customer, created_by=self.owner,
+            subtotal='500.00', discount='0.00', total_amount='500.00',
+            paid_amount='0.00', payment_status=Bill.PaymentStatus.UNPAID,
+        )
+        response = self.client.get(reverse('shops:customer_delete', args=[customer.pk]))
+        self.assertEqual(response.status_code, 200)
+        response = self.client.post(reverse('shops:customer_delete', args=[customer.pk]))
+        self.assertRedirects(response, reverse('shops:customers'))
+        customer.refresh_from_db()
+        self.assertTrue(customer.is_deleted)
+        self.assertFalse(customer.user.is_active)
+        self.assertTrue(Bill.objects.filter(pk=bill.pk).exists())
+
+    def test_bill_delete_cancels_unpaid_bill_with_confirmation_but_preserves_record(self):
+        self.client.post(reverse('shops:customer_create'), self.customer_data(phone='9876501241'))
+        customer = CustomerProfile.objects.get(phone='9876501241')
+        bill = Bill.objects.create(
+            shop=self.shop, customer=customer, created_by=self.owner,
+            subtotal='500.00', discount='0.00', total_amount='500.00',
+            paid_amount='0.00', payment_status=Bill.PaymentStatus.UNPAID,
+        )
+        credit = Credit.objects.create(shop=self.shop, customer=customer, bill=bill, created_by=self.owner, original_amount='500.00')
+        url = reverse('shops:bill_delete', args=[bill.pk])
+        self.assertEqual(self.client.get(url).status_code, 200)
+        response = self.client.post(url)
+        self.assertRedirects(response, reverse('shops:customer_detail', args=[customer.pk]))
+        bill.refresh_from_db()
+        credit.refresh_from_db()
+        self.assertEqual(bill.status, Bill.Status.CANCELLED)
+        self.assertEqual(credit.status, Credit.Status.CANCELLED)
+
+    def test_customer_and_bill_management_are_shop_scoped(self):
+        self.client.post(reverse('shops:customer_create'), self.customer_data())
+        customer = CustomerProfile.objects.get(phone='9876501234')
+        self.client.force_login(self.other_shop.owner)
+        self.assertEqual(self.client.get(reverse('shops:customer_edit', args=[customer.pk])).status_code, 404)
+        self.assertEqual(self.client.get(reverse('shops:customer_delete', args=[customer.pk])).status_code, 404)
 
 class ShopkeeperCatalogueManagementTests(TestCase):
     def setUp(self):

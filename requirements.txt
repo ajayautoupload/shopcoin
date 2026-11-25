@@ -4,3 +4,5 @@ gunicorn
 whitenoise
 django-storages[s3]>=1.14.6
 psycopg2-binary>=2.9.9,<3
+
+requests>=2.32.0,<3.0

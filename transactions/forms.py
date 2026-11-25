@@ -48,11 +48,31 @@ class BillEditForm(forms.Form):
         required=True, max_length=500, label='Edit reason',
         widget=forms.Textarea(attrs={'class': 'form-control', 'rows': 3, 'maxlength': '500'}),
     )
+    discount_mode = forms.ChoiceField(
+        required=False, choices=(('fixed', 'Fixed amount'), ('percent', 'Percentage')),
+        initial='fixed', widget=forms.Select(attrs={'class': 'form-select'}),
+    )
     discount = forms.DecimalField(
         required=False, initial=Decimal('0.00'), min_value=Decimal('0.00'),
         max_digits=12, decimal_places=2, label='Bill discount (₹)',
         widget=forms.NumberInput(attrs={'class': 'form-control', 'step': '0.01', 'min': '0'}),
     )
+    paid_amount = forms.DecimalField(
+        required=False, min_value=Decimal('0.00'), max_digits=12, decimal_places=2,
+        label='Paid amount (₹)',
+        widget=forms.NumberInput(attrs={'class': 'form-control', 'step': '0.01', 'min': '0'}),
+    )
+
+    def __init__(self, *args, bill_total=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.bill_total = Decimal(bill_total) if bill_total is not None else None
+
+    def clean_paid_amount(self):
+        amount = self.cleaned_data.get('paid_amount')
+        # The revised total is determined from the item formset in the service.
+        if amount is not None and amount < 0:
+            raise forms.ValidationError('Paid amount cannot exceed the bill total.')
+        return amount
 
 
 class BillItemForm(forms.Form):

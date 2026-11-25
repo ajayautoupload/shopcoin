@@ -13,6 +13,7 @@ EDIT_WINDOW_SECONDS = 10 * 60
 
 
 def _snapshot(bill):
+    credit = bill.credits.order_by('-pk').first()
     return {
         'bill_number': bill.bill_number,
         'subtotal': str(bill.subtotal),
@@ -20,6 +21,18 @@ def _snapshot(bill):
         'total_amount': str(bill.total_amount),
         'paid_amount': str(bill.paid_amount),
         'payment_status': bill.payment_status,
+        'coins_earned': bill.coins_earned,
+        'coin_value_per_coin': str(bill.coin_value_per_coin) if bill.coin_value_per_coin is not None else None,
+        'coin_value_amount': str(bill.coin_value_amount),
+        'remaining_amount': str(bill.remaining_amount),
+        'coin_redemption_discount': str(bill.coin_redemption_discount),
+        'merchant_discount': str(bill.merchant_discount),
+        'credit': ({
+            'original_amount': str(credit.original_amount),
+            'paid_amount': str(credit.paid_amount),
+            'remaining_amount': str(Decimal('0.00') if credit.status == 'CANCELLED' else credit.remaining_amount),
+            'status': credit.status,
+        } if credit else None),
         'items': [
             {
                 'product_id': item.product_id,
@@ -34,8 +47,8 @@ def _snapshot(bill):
 
 
 @transaction.atomic
-def edit_bill(*, bill_id, actor, shop, reason, discount, items):
-    """Edit descriptive bill lines while preserving its settled financial total."""
+def edit_bill(*, bill_id, actor, shop, reason, discount, items, paid_amount=None, discount_mode='fixed'):
+    """Edit bill contents and reconcile receipts/coin awards with auditable reversals."""
     bill = Bill.objects.select_for_update().select_related('shop').get(pk=bill_id)
     if not shop_is_owned_by(actor, bill.shop) or bill.shop_id != shop.pk:
         raise ValidationError('You are not authorized to edit this shop bill.')
@@ -49,32 +62,67 @@ def edit_bill(*, bill_id, actor, shop, reason, discount, items):
     if not reason:
         raise ValidationError('An edit reason is required.')
 
-    subtotal = sum((item['unit_price'] * item['quantity'] for item in items), Decimal('0.00'))
-    redemption_discount = bill.coin_redemption_discount
-    if discount < 0 or discount + redemption_discount > subtotal:
-        raise ValidationError('Discount cannot be greater than the subtotal.')
-    final_discount = discount + redemption_discount
-    total = subtotal - final_discount
-    if total != bill.total_amount:
-        raise ValidationError('The final bill amount must stay unchanged in this phase so existing payments, Udhar, coin ledger, and redemption records remain consistent.')
-    if total < bill.paid_amount:
-        raise ValidationError('The final bill amount cannot be less than the amount already paid.')
-
-    before = _snapshot(bill)
-    old_items = list(bill.items.order_by('pk'))
-    for item in old_items:
-        item.delete()
+    normalized_items = []
+    subtotal = Decimal('0.00')
     for item in items:
         product = item.get('product')
-        BillItem.objects.create(
-            bill=bill, product=product,
-            product_name=item['product_name'].strip(), quantity=item['quantity'],
-            unit_price=item['unit_price'], line_total=item['unit_price'] * item['quantity'],
-        )
+        if product and not product.__class__.objects.filter(pk=product.pk, shop=bill.shop, is_active=True).exists():
+            raise ValidationError('A selected product is no longer available in this shop.')
+        name = (item.get('product_name') or '').strip()
+        if not name and product:
+            name = product.name
+        if not name:
+            raise ValidationError('Enter a product name for each bill item.')
+        quantity = int(item['quantity'])
+        unit_price = Decimal(item['unit_price']).quantize(Decimal('0.01'))
+        if quantity < 1 or unit_price < 0:
+            raise ValidationError('Quantity must be at least 1 and price cannot be negative.')
+        line_total = (unit_price * quantity).quantize(Decimal('0.01'))
+        subtotal += line_total
+        normalized_items.append({'product': product, 'product_name': name[:180], 'quantity': quantity,
+                                 'unit_price': unit_price, 'line_total': line_total})
+    subtotal = subtotal.quantize(Decimal('0.01'))
+    redemption_discount = bill.coin_redemption_discount
+    discount = Decimal(discount or 0).quantize(Decimal('0.01'))
+    if discount_mode == 'percent':
+        if discount > 100:
+            raise ValidationError('Percentage discount cannot exceed 100%.')
+        merchant_discount = (subtotal * discount / Decimal('100')).quantize(Decimal('0.01'))
+    elif discount_mode == 'fixed':
+        merchant_discount = discount
+    else:
+        raise ValidationError('Choose a valid discount type.')
+    if merchant_discount < 0 or merchant_discount + redemption_discount > subtotal:
+        raise ValidationError('Discount cannot be greater than the subtotal.')
+    final_discount = merchant_discount + redemption_discount
+    total = subtotal - final_discount
+    target_paid = bill.paid_amount if paid_amount is None else Decimal(paid_amount).quantize(Decimal('0.01'))
+    if target_paid < 0 or target_paid > total:
+        raise ValidationError('Paid amount must be between ₹0 and the updated bill total.')
+
+    before = _snapshot(bill)
+    from .payment_adjustment import adjust_bill_paid_amount
+    # Reverse every prior receipt and its Purchase Coin award while the old
+    # total is still valid. This also preserves receipt/reversal audit rows.
+    adjust_bill_paid_amount(bill_id=bill.pk, actor=actor, shop=shop, paid_amount=Decimal('0.00'), rebuild=True)
+    bill.refresh_from_db()
+    from wallet.models import Wallet
+    wallet_balance = Wallet.objects.filter(customer=bill.customer).values_list('balance', flat=True).first() or 0
+    bill.coins_earned = 0
+    bill.coin_rule = None
+    bill.coin_value_per_coin = None
+    bill.coin_value_amount = Decimal('0.00')
+    bill.wallet_balance_after = wallet_balance
     bill.subtotal = subtotal
     bill.discount = final_discount
     bill.total_amount = total
-    bill.save(update_fields=('subtotal', 'discount', 'total_amount'))
+    bill.payment_status = Bill.PaymentStatus.UNPAID
+    bill.save(update_fields=('subtotal', 'discount', 'total_amount', 'paid_amount', 'payment_status', 'coins_earned', 'coin_rule', 'coin_value_per_coin', 'coin_value_amount', 'wallet_balance_after'))
+    bill.items.all().delete()
+    BillItem.objects.bulk_create([BillItem(bill=bill, **item) for item in normalized_items])
+    # Rebuild payments/coin awards from the revised total and actual paid input.
+    adjust_bill_paid_amount(bill_id=bill.pk, actor=actor, shop=shop, paid_amount=target_paid, rebuild=True)
+    bill.refresh_from_db()
     after = _snapshot(bill)
     history = BillEditHistory.objects.create(
         bill=bill, bill_number=bill.bill_number, edited_by=actor,

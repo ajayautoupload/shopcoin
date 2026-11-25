@@ -175,7 +175,7 @@ class BillFlowTests(TestCase):
         detail = self.client.get(reverse('shops:bill_detail', args=[bill.pk]))
         self.assertTrue(detail.context['can_edit_bill'])
         response = self.client.post(reverse('shops:bill_edit', args=[bill.pk]), self.edit_payload())
-        self.assertRedirects(response, reverse('shops:bill_detail', args=[bill.pk]))
+        self.assertRedirects(response, reverse('shops:sales'))
         bill.refresh_from_db()
         history = BillEditHistory.objects.get(bill=bill)
         self.assertEqual(history.reason, 'Corrected line details')
@@ -194,7 +194,39 @@ class BillFlowTests(TestCase):
         self.client.force_login(other)
         self.assertEqual(self.client.get(reverse('shops:bill_edit', args=[bill.pk])).status_code, 404)
 
-    def test_bill_edit_reason_is_required_and_total_cannot_change(self):
+    def test_bill_edit_paid_amount_reverses_old_payment_and_reconciles_new_paid_and_udhar(self):
+        bill, _ = self.create_paid_bill(total='5000.00', payment_received='3000.00')
+        self.client.force_login(self.owner)
+        response = self.client.post(
+            reverse('shops:bill_edit', args=[bill.pk]),
+            self.edit_payload(price='5000.00', discount='0.00') | {'paid_amount': '1000.00'},
+        )
+        self.assertRedirects(response, reverse('shops:sales'))
+        bill.refresh_from_db()
+        credit = bill.credits.get()
+        self.assertEqual((bill.total_amount, bill.paid_amount, bill.remaining_amount), (Decimal('5000.00'), Decimal('1000.00'), Decimal('4000.00')))
+        self.assertEqual(bill.payment_status, Bill.PaymentStatus.PARTIAL)
+        self.assertTrue(bill.payments.get().reversal)
+        self.assertEqual(credit.paid_amount, Decimal('1000.00'))
+        self.assertEqual(credit.original_amount, Decimal('5000.00'))
+        history = BillEditHistory.objects.get(bill=bill)
+        self.assertEqual(history.before_snapshot['paid_amount'], '3000.00')
+        self.assertEqual(history.after_snapshot['paid_amount'], '1000.00')
+
+    def test_bill_edit_can_record_payment_when_original_paid_amount_is_zero(self):
+        bill, _ = self.create_paid_bill(total='1000.00', payment_received='0.00')
+        self.client.force_login(self.owner)
+        response = self.client.post(
+            reverse('shops:bill_edit', args=[bill.pk]),
+            self.edit_payload(price='1000.00', discount='0.00') | {'paid_amount': '400.00'},
+        )
+        self.assertRedirects(response, reverse('shops:sales'))
+        bill.refresh_from_db()
+        self.assertEqual((bill.paid_amount, bill.remaining_amount), (Decimal('400.00'), Decimal('600.00')))
+        self.assertEqual(bill.payment_status, Bill.PaymentStatus.PARTIAL)
+        self.assertEqual(bill.credits.get().paid_amount, Decimal('400.00'))
+
+    def test_bill_edit_reason_is_required_and_revised_total_is_saved(self):
         bill, _ = self.create()
         self.client.force_login(self.owner)
         url = reverse('shops:bill_edit', args=[bill.pk])
@@ -202,11 +234,67 @@ class BillFlowTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'This field is required.')
         response = self.client.post(url, self.edit_payload(price='2100.00', discount='200.00'))
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'The final bill amount must stay unchanged')
+        self.assertRedirects(response, reverse('shops:sales'))
         bill.refresh_from_db()
-        self.assertEqual((bill.subtotal, bill.total_amount, bill.items.get().product_name), (Decimal('1800.00'), Decimal('1800.00'), 'Shirt'))
-        self.assertFalse(BillEditHistory.objects.exists())
+        self.assertEqual((bill.subtotal, bill.total_amount, bill.items.get().product_name), (Decimal('2100.00'), Decimal('1900.00'), 'Corrected Shirt'))
+        self.assertTrue(BillEditHistory.objects.exists())
+
+    def test_bill_edit_adds_catalog_product_and_recalculates_amounts(self):
+        bill, _ = self.create_paid_bill(total='1800.00', payment_received='1000.00')
+        payload = self.edit_payload(price='1800.00', discount='100.00') | {
+            'items-TOTAL_FORMS': '2',
+            'items-1-product': str(self.product.pk), 'items-1-product_name': 'Second shirt',
+            'items-1-quantity': '2', 'items-1-unit_price': '50.00', 'items-1-DELETE': '',
+        }
+        self.client.force_login(self.owner)
+        response = self.client.post(reverse('shops:bill_edit', args=[bill.pk]), payload)
+        self.assertRedirects(response, reverse('shops:sales'))
+        bill.refresh_from_db()
+        self.assertEqual(bill.items.count(), 2)
+        self.assertEqual((bill.subtotal, bill.merchant_discount, bill.total_amount), (Decimal('1900.00'), Decimal('100.00'), Decimal('1800.00')))
+        self.assertEqual((bill.paid_amount, bill.remaining_amount), (Decimal('1000.00'), Decimal('800.00')))
+        self.assertEqual(bill.edit_history.get().after_snapshot['items'][1]['product_name'], 'Second shirt')
+
+    def test_bill_edit_reconciles_when_new_total_is_below_old_paid_amount(self):
+        bill, _ = self.create_paid_bill(total='1800.00', payment_received='1800.00')
+        payload = self.edit_payload(price='1200.00', discount='200.00') | {'paid_amount': '1000.00'}
+        self.client.force_login(self.owner)
+        response = self.client.post(reverse('shops:bill_edit', args=[bill.pk]), payload)
+        self.assertRedirects(response, reverse('shops:sales'))
+        bill.refresh_from_db()
+        self.assertEqual((bill.total_amount, bill.paid_amount, bill.remaining_amount), (Decimal('1000.00'), Decimal('1000.00'), Decimal('0.00')))
+        self.assertEqual(bill.payment_status, Bill.PaymentStatus.PAID)
+        self.assertTrue(bill.payments.get().reversal)
+        self.assertEqual(bill.edit_history.get().before_snapshot['total_amount'], '1800.00')
+        self.assertEqual(bill.edit_history.get().after_snapshot['total_amount'], '1000.00')
+
+    def test_bill_edit_percentage_discount_is_recalculated_on_server(self):
+        bill, _ = self.create_paid_bill(total='1800.00', payment_received='1000.00')
+        payload = self.edit_payload(price='2000.00', discount='10.00') | {
+            'discount_mode': 'percent', 'paid_amount': '1000.00',
+        }
+        self.client.force_login(self.owner)
+        response = self.client.post(reverse('shops:bill_edit', args=[bill.pk]), payload)
+        self.assertRedirects(response, reverse('shops:sales'))
+        bill.refresh_from_db()
+        self.assertEqual((bill.subtotal, bill.merchant_discount, bill.total_amount), (Decimal('2000.00'), Decimal('200.00'), Decimal('1800.00')))
+
+    def test_bill_edit_can_remove_old_line_and_make_bill_free_without_negative_udhar(self):
+        bill, _ = self.create_paid_bill(total='1800.00', payment_received='0.00')
+        payload = {
+            'reason': 'Remove incorrect item', 'discount_mode': 'fixed', 'discount': '50.00', 'paid_amount': '0.00',
+            'items-TOTAL_FORMS': '2', 'items-INITIAL_FORMS': '1', 'items-MIN_NUM_FORMS': '1', 'items-MAX_NUM_FORMS': '40',
+            'items-0-product': str(self.product.pk), 'items-0-product_name': 'Shirt', 'items-0-quantity': '1',
+            'items-0-unit_price': '1800.00', 'items-0-DELETE': 'on',
+            'items-1-product': '', 'items-1-product_name': 'Replacement', 'items-1-quantity': '1',
+            'items-1-unit_price': '50.00', 'items-1-DELETE': '',
+        }
+        self.client.force_login(self.owner)
+        response = self.client.post(reverse('shops:bill_edit', args=[bill.pk]), payload)
+        self.assertRedirects(response, reverse('shops:sales'))
+        bill.refresh_from_db()
+        self.assertEqual((bill.items.count(), bill.total_amount, bill.paid_amount, bill.remaining_amount), (1, Decimal('0.00'), Decimal('0.00'), Decimal('0.00')))
+        self.assertTrue(bill.credits.get().status == Credit.Status.CANCELLED)
 
     def test_bill_edit_sends_customer_only_hindi_notification_with_comparison_and_deduplication(self):
         bill, _ = self.create()
@@ -219,7 +307,7 @@ class BillFlowTests(TestCase):
 
         self.client.force_login(self.owner)
         response = self.client.post(reverse('shops:bill_edit', args=[bill.pk]), self.edit_payload())
-        self.assertRedirects(response, reverse('shops:bill_detail', args=[bill.pk]))
+        self.assertRedirects(response, reverse('shops:sales'))
         notification = InAppNotification.objects.get(event_key=f'bill-edit-history:{bill.edit_history.get().pk}')
         self.assertEqual(notification.title, 'आपका बिल अपडेट किया गया')
         for expected in (self.shop.name, bill.bill_number, 'Corrected line details', 'पहले की जानकारी:', 'नई जानकारी:', 'Shirt', 'Corrected Shirt'):
@@ -242,6 +330,37 @@ class BillFlowTests(TestCase):
         self.assertIn('Previous details:', notification.message)
         self.assertIn('Updated details:', notification.message)
         self.assertIn('Reason: Corrected line details', notification.message)
+
+    def test_customer_bill_page_displays_all_before_and_after_revisions(self):
+        bill, _ = self.create()
+        self.client.force_login(self.owner)
+        self.client.post(reverse('shops:bill_edit', args=[bill.pk]), self.edit_payload())
+        self.client.post(reverse('shops:bill_edit', args=[bill.pk]), self.edit_payload(price='2200.00', discount='400.00'))
+        self.client.force_login(self.customer_user)
+        response = self.client.get(reverse('customers:bill_detail', args=[bill.pk]))
+        self.assertEqual(response.context['edit_history'].count(), 2)
+        self.assertContains(response, 'Before edit')
+        self.assertContains(response, 'After edit')
+        self.assertContains(response, 'Corrected line details')
+
+    def test_due_shopcoin_reminders_are_localized_preference_aware_and_idempotent(self):
+        from notifications.services import send_due_shopcoin_reminders
+        bill, _ = self.create_paid_bill(total='5000.00', payment_received='3000.00')
+        Bill.objects.filter(pk=bill.pk).update(issued_at=timezone.now() - timedelta(days=31))
+        self.customer_user.profile.preferred_language = 'hi'
+        self.customer_user.profile.save(update_fields=('preferred_language', 'updated_at'))
+        self.assertEqual(send_due_shopcoin_reminders(), 2)
+        self.assertEqual(send_due_shopcoin_reminders(), 0)
+        reengagement = InAppNotification.objects.filter(user=self.customer_user, event_key=f'shop-reengagement:{bill.pk}')
+        udhar = InAppNotification.objects.filter(user=self.customer_user, event_key__startswith='udhar-reminder:')
+        self.assertEqual(reengagement.count() + udhar.count(), 2)
+        self.assertTrue(reengagement.filter(title__contains=self.shop.name).exists())
+        self.assertTrue(udhar.filter(message__contains='उधार बाकी है').exists())
+        self.customer.notifications_enabled = False
+        self.customer.save(update_fields=('notifications_enabled',))
+        later = self.create_paid_bill(total='1200.00', payment_received='1000.00')[0]
+        Bill.objects.filter(pk=later.pk).update(issued_at=timezone.now() - timedelta(days=31))
+        self.assertEqual(send_due_shopcoin_reminders(), 0)
 
     def test_notification_and_edit_history_rollback_together(self):
         bill, _ = self.create()
@@ -660,7 +779,7 @@ class BillFlowTests(TestCase):
         self.assertEqual(CoinRedemption.objects.get().coins_redeemed, 5)
         self.assertEqual(self.client.post('/customer/redemptions/999/confirm/', {'decision': 'reject'}).status_code, 404)
 
-    def test_bill_redemption_uses_saved_weighted_values_and_waits_for_both_approvals(self):
+    def test_bill_redemption_uses_saved_weighted_values_and_deducts_on_submission(self):
         self.create(price='5000.00')  # 50 Purchase Coins saved at ₹12 each; fixture coins retain ₹10 each.
         self.wallet.refresh_from_db()
         self.assertEqual(self.wallet.balance, 60)
@@ -701,9 +820,11 @@ class BillFlowTests(TestCase):
         self.assertTrue(CoinRedemption.objects.filter(applied_bill=bill).exists())
         self.assertTrue(InAppNotification.objects.filter(event_key=f'bill-purchase-thank-you:{bill.pk}').exists())
 
-    def test_expired_bill_redemption_falls_back_without_coin_discount(self):
-        # A legacy pre-upgrade pending bill remains resolvable by its shopkeeper.
+    def test_legacy_pending_bill_cancels_redemption_and_finalizes_without_deduction(self):
+        # Historical approval-era bills can no longer redeem coins on resolution.
         self.create(price='2000.00')
+        self.wallet.refresh_from_db()
+        balance_before_resolution = self.wallet.balance
         bill = Bill.objects.create(
             bill_number='LEGACY-EXPIRED-1', idempotency_key=uuid4(), shop=self.shop,
             customer=self.customer, created_by=self.owner, subtotal=Decimal('1000.00'),
@@ -713,18 +834,24 @@ class BillFlowTests(TestCase):
         request_obj = CoinRedemptionRequest.objects.create(
             customer=self.customer, shop=self.shop, requested_by=self.owner, requested_bill=bill,
             idempotency_key=uuid4(), coins_requested=5, reward_value=Decimal('50.00'),
-            purchase_coins_requested=5, expires_at=timezone.now() - timedelta(seconds=1),
+            purchase_coins_requested=5, expires_at=timezone.now() + timedelta(days=1),
             pending_payment_received=Decimal('100.00'), status=CoinRedemptionRequest.Status.PENDING_CUSTOMER,
         )
+        from wallet.services import get_available_bill_redemption
+        available = get_available_bill_redemption(customer=self.customer, shop=self.shop)
+        self.assertEqual(available['redeemable_coins'], self.wallet.balance)
         self.client.force_login(self.owner)
         response = self.client.post(reverse('shops:resolve_legacy_bill_redemption', args=[request_obj.pk]))
         self.assertEqual(response.status_code, 302)
         request_obj.refresh_from_db()
         bill.refresh_from_db()
-        self.assertEqual(request_obj.status, CoinRedemptionRequest.Status.EXPIRED)
+        self.assertEqual(request_obj.status, CoinRedemptionRequest.Status.CANCELLED)
         self.assertEqual((bill.status, bill.total_amount, bill.paid_amount), (Bill.Status.COMPLETED, Decimal('1000.00'), Decimal('100.00')))
         self.assertEqual(bill.credits.get().original_amount, Decimal('900.00'))
         self.assertFalse(CoinRedemption.objects.exists())
+        self.wallet.refresh_from_db()
+        self.assertEqual(self.wallet.balance, balance_before_resolution)
+        self.assertFalse(CoinLedger.objects.filter(bill=bill, entry_type=CoinLedger.EntryType.REDEEM).exists())
         self.assertTrue(InAppNotification.objects.filter(event_key=f'bill-purchase-thank-you:{bill.pk}').exists())
 
     def test_bill_redemption_rejects_insufficient_coins_and_rolls_back_pending_bill(self):
@@ -904,6 +1031,34 @@ class BillFlowTests(TestCase):
         self.assertEqual(summary['active_coins'], 10)
         self.assertTrue(CoinLedger.objects.get(bill=bill).is_reversed)
         self.assertEqual(self.client.get(reverse('customers:bill_detail', args=[bill.pk])).status_code, 302)
+
+    def test_cancelling_unpaid_bill_closes_linked_credit_but_retains_history(self):
+        bill, _ = self.create_paid_bill(total='1000.00', payment_received='0.00')
+        credit = bill.credits.get()
+        set_bill_status(bill_id=bill.pk, status=Bill.Status.CANCELLED)
+        bill.refresh_from_db()
+        credit.refresh_from_db()
+        self.assertEqual(bill.status, Bill.Status.CANCELLED)
+        self.assertEqual(credit.status, Credit.Status.CANCELLED)
+        self.assertTrue(Bill.objects.filter(pk=bill.pk).exists())
+        from transactions.credit_services import receive_credit_payment
+        with self.assertRaisesMessage(ValidationError, 'This credit was cancelled with its bill'):
+            receive_credit_payment(shopkeeper=self.owner, shop=self.shop, credit_id=credit.pk, amount='1.00', payment_reference=uuid4())
+
+    def test_bill_cancellation_reverses_receipt_and_purchase_coins_once(self):
+        from transactions.bill_management import cancel_bill_with_reversals
+        bill, _ = self.create_paid_bill(total='5000.00', payment_received='3000.00')
+        cancelled, changed = cancel_bill_with_reversals(bill_id=bill.pk, actor=self.owner, shop=self.shop)
+        bill.refresh_from_db()
+        credit = bill.credits.get()
+        self.wallet.refresh_from_db()
+        self.assertTrue(changed)
+        self.assertEqual(cancelled.status, Bill.Status.CANCELLED)
+        self.assertEqual((bill.paid_amount, bill.coins_earned, bill.remaining_amount), (Decimal('0.00'), 0, Decimal('5000.00')))
+        self.assertEqual(self.wallet.balance, 10)
+        self.assertEqual(bill.payments.get().reversal.amount, Decimal('3000.00'))
+        self.assertEqual((credit.status, credit.original_amount, credit.paid_amount), (Credit.Status.CANCELLED, Decimal('5000.00'), Decimal('0.00')))
+        self.assertEqual(CoinLedger.objects.filter(bill=bill, entry_type=CoinLedger.EntryType.ADJUSTMENT).count(), 1)
 
     def test_refund_is_blocked_after_purchase_coins_from_any_bill_were_redeemed(self):
         bill, _ = self.create(price='1800.00')

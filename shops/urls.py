@@ -4,6 +4,7 @@ from . import views
 app_name = 'shops'
 urlpatterns = [
     path('shopkeeper/', views.dashboard, name='dashboard'),
+    path('shopkeeper/analytics/', views.business_analytics, name='analytics'),
     path('shopkeeper/products/', views.my_products, name='products'),
     path('shopkeeper/products/add/', views.product_create, name='product_create'),
     path('shopkeeper/products/<int:pk>/edit/', views.product_edit, name='product_edit'),
@@ -30,7 +31,10 @@ urlpatterns = [
     path('shopkeeper/bills/<int:customer_id>/create/', views.create_bill_for_customer, name='create_bill_for_customer'),
     path('shopkeeper/bills/<int:bill_id>/', views.bill_detail, name='bill_detail'),
     path('shopkeeper/bills/<int:bill_id>/edit/', views.bill_edit, name='bill_edit'),
+    path('shopkeeper/bills/<int:bill_id>/delete/', views.bill_delete, name='bill_delete'),
     path('shopkeeper/bills/<int:bill_id>/payments/<int:payment_id>/reverse/', views.bill_payment_reverse, name='bill_payment_reverse'),
     path('shopkeeper/customers/<int:customer_id>/', views.customer_detail, name='customer_detail'),
+    path('shopkeeper/customers/<int:customer_id>/edit/', views.customer_edit, name='customer_edit'),
+    path('shopkeeper/customers/<int:customer_id>/delete/', views.customer_delete, name='customer_delete'),
     path('shopkeeper/redemptions/<int:request_id>/resolve-legacy-bill/', views.resolve_legacy_bill_redemption, name='resolve_legacy_bill_redemption'),
 ]

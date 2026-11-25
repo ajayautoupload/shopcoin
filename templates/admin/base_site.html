@@ -3,6 +3,9 @@
 {% block title %}{% if subtitle %}{{ subtitle }} · {% endif %}{{ title|default:'Admin' }} · Shop Coin{% endblock %}
 {% block extrahead %}
   {{ block.super }}
+  <link rel="icon" type="image/x-icon" href="{% static 'favicon.ico' %}?v=20261125-logo">
+  <link rel="icon" type="image/png" sizes="32x32" href="{% static 'images/favicon-32.png' %}?v=20261125-logo">
+  <link rel="apple-touch-icon" href="{% static 'images/apple-touch-icon.png' %}?v=20261125-logo">
   <meta name="csrf-token" content="{{ csrf_token }}">
   <link rel="stylesheet" href="{% static 'css/preferences.css' %}">
   <link rel="stylesheet" href="{% static 'css/admin-shell.css' %}">
