@@ -5,6 +5,11 @@ from .models import Product, Shop
 
 
 class ShopForm(forms.ModelForm):
+    name = forms.CharField(
+        max_length=180,
+        widget=forms.TextInput(attrs={'placeholder': 'Enter Your Shop Name'}),
+    )
+
     class Meta:
         model = Shop
         fields = ('name', 'description', 'logo', 'phone', 'email', 'address', 'city', 'state', 'pincode')

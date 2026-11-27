@@ -19,14 +19,17 @@
           <span class="shop-brand-copy"><strong>{% if connected_shop %}{{ connected_shop.name }}{% else %}Shop Coin{% endif %}</strong>{% if connected_shop.city %}<small>{{ connected_shop.city }}</small>{% endif %}</span>
         </a>
       {% endwith %}
-      <a class="notification-bell ms-auto ms-lg-2" href="{% url 'customers:notification_inbox' %}" aria-label="Notifications">
-        <i class="fa-regular fa-bell" aria-hidden="true"></i><span class="visually-hidden">Notifications</span>
-        {% unread_notification_count as unread_count %}{% if unread_count %}<span class="notification-badge">{{ unread_count }}</span>{% endif %}
-      </a>
+      <form method="post" action="{% url 'customers:mark_all_notifications_read' %}" class="notification-bell-form ms-auto ms-lg-2">{% csrf_token %}
+        <button class="notification-bell" type="submit" aria-label="Open notifications and mark them read" title="Open notifications">
+          <i class="fa-regular fa-bell" aria-hidden="true"></i><span class="visually-hidden">Notifications</span>
+          {% unread_notification_count as unread_count %}{% if unread_count %}<span class="notification-badge">{{ unread_count }}</span>{% endif %}
+        </button>
+      </form>
       <div class="collapse navbar-collapse" id="customerNav"><div class="navbar-nav ms-auto align-items-lg-center gap-lg-2">
         <a class="desktop-nav-link {% if request.resolver_match.url_name == 'dashboard' %}active{% endif %}" href="{% url 'customers:dashboard' %}">Home</a>
         <a class="desktop-nav-link {% if request.resolver_match.url_name == 'shop' or request.resolver_match.url_name == 'product_detail' %}active{% endif %}" href="{% url 'customers:shop' %}">Shop</a>
         <a class="desktop-nav-link {% if request.resolver_match.url_name == 'wallet' %}active{% endif %}" href="{% url 'customers:wallet' %}">Wallet</a>
+        <a class="desktop-nav-link {% if request.resolver_match.url_name == 'credit' %}active{% endif %}" href="{% url 'customers:credit' %}">Udhar / Credit</a>
         <a class="desktop-nav-link {% if request.resolver_match.url_name == 'coin_rules' %}active{% endif %}" href="{% url 'customers:coin_rules' %}">Coin Rules</a>
         <a class="desktop-nav-link" href="{% url 'customers:profile' %}">Profile</a>
         <form method="post" action="{% url 'accounts:logout' %}" class="d-inline">{% csrf_token %}<button class="btn btn-outline-brand btn-sm" type="submit">Log out</button></form>
@@ -44,6 +47,7 @@
         <a class="desktop-nav-link {% if request.resolver_match.url_name == 'customers' or request.resolver_match.url_name == 'customer_create' %}active{% endif %}" href="{% url 'shops:customers' %}">Customers</a>
         <a class="desktop-nav-link {% if request.resolver_match.url_name == 'sales' %}active{% endif %}" href="{% url 'shops:sales' %}">Orders</a>
         <a class="desktop-nav-link {% if request.resolver_match.url_name == 'coin_rules' %}active{% endif %}" href="{% url 'shops:coin_rules' %}">Coin Rules</a>
+        <a class="desktop-nav-link {% if request.resolver_match.url_name == 'credits' %}active{% endif %}" href="{% url 'shops:credits' %}">Udhar</a>
         <a class="desktop-nav-link" href="{% url 'shops:profile' %}">Profile</a>
         <form method="post" action="{% url 'accounts:logout' %}" class="d-inline">{% csrf_token %}<button class="btn btn-outline-brand btn-sm" type="submit">Log out</button></form>
       </div></div>

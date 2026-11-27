@@ -23,6 +23,7 @@ urlpatterns = [
     path('customer/profile/delete/', views.delete_account, name='delete_account'),
     path('customer/notifications/', views.notification_settings, name='notifications'),
     path('customer/inbox/', views.notification_inbox, name='notification_inbox'),
+    path('customer/inbox/mark-all-read/', views.mark_all_notifications_read, name='mark_all_notifications_read'),
     path('customer/inbox/<int:notification_id>/open/', views.open_notification, name='open_notification'),
     path('customer/scan/', views.placeholder, {'title': 'Scan QR'}, name='scan'),
     path('customer/privacy/', views.privacy_settings, name='privacy'),

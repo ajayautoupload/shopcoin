@@ -1,7 +1,7 @@
 from django.contrib import messages
 from datetime import timedelta
 from django.db import IntegrityError, transaction
-from django.db.models import Count, DecimalField, Q, Sum, Value
+from django.db.models import Count, DecimalField, ExpressionWrapper, F, Q, Sum, Value
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods, require_POST
@@ -34,7 +34,28 @@ def dashboard(request):
     today_bills = shop.bills.filter(issued_at__date=today, status=Bill.Status.COMPLETED) if shop else None
     today_sales = today_bills.aggregate(amount=Coalesce(Sum('total_amount'), Decimal('0.00'), output_field=DecimalField(max_digits=12, decimal_places=2)))['amount'] if shop else Decimal('0.00')
     coins_issued = today_bills.aggregate(coins=Coalesce(Sum('coins_earned'), Value(0)))['coins'] if shop else 0
-    return render(request, 'shopkeeper/dashboard.html', {'shop': shop, 'products': products, 'ads': ads, 'today_sales': today_sales, 'coins_issued': coins_issued})
+    outstanding = Credit.objects.filter(
+        shop=shop, status__in=(Credit.Status.UNPAID, Credit.Status.PARTIAL),
+        original_amount__gt=F('paid_amount'),
+    ) if shop else Credit.objects.none()
+    remaining = ExpressionWrapper(F('original_amount') - F('paid_amount'), output_field=DecimalField(max_digits=12, decimal_places=2))
+    outstanding_totals = outstanding.aggregate(
+        amount=Coalesce(Sum(remaining), Decimal('0.00'), output_field=DecimalField(max_digits=12, decimal_places=2)),
+        customers=Count('customer_id', distinct=True),
+    )
+    newly_issued = Credit.objects.filter(shop=shop).exclude(status=Credit.Status.CANCELLED) if shop else Credit.objects.none()
+    today_credit = newly_issued.filter(created_at__date=today).aggregate(
+        amount=Coalesce(Sum('original_amount'), Decimal('0.00'), output_field=DecimalField(max_digits=12, decimal_places=2)),
+    )['amount']
+    month_credit = newly_issued.filter(created_at__year=today.year, created_at__month=today.month).aggregate(
+        amount=Coalesce(Sum('original_amount'), Decimal('0.00'), output_field=DecimalField(max_digits=12, decimal_places=2)),
+    )['amount']
+    return render(request, 'shopkeeper/dashboard.html', {
+        'shop': shop, 'products': products, 'ads': ads, 'today_sales': today_sales,
+        'coins_issued': coins_issued, 'total_udhar': outstanding_totals['amount'],
+        'udhar_customers': outstanding_totals['customers'], 'today_udhar': today_credit,
+        'month_udhar': month_credit,
+    })
 
 
 @shopkeeper_required

@@ -58,6 +58,47 @@ class MediaStorageConfigurationTests(TestCase):
         self.assertIn('AWS_S3_CUSTOM_DOMAIN', result['missing'])
 
 
+class PWAConfigurationTests(TestCase):
+    def setUp(self):
+        self.customer = User.objects.create_user('pwa-customer', password='StrongPass!482')
+        UserProfile.objects.create(user=self.customer, role=UserProfile.Role.CUSTOMER)
+        CustomerProfile.objects.create(user=self.customer, phone='9000000091')
+        self.shopkeeper = User.objects.create_user('pwa-shopkeeper', password='StrongPass!482')
+        UserProfile.objects.create(user=self.shopkeeper, role=UserProfile.Role.SHOPKEEPER)
+        self.admin = User.objects.create_superuser('pwa-admin', 'pwa@example.test', 'StrongPass!482')
+
+    def test_manifest_and_root_service_worker_are_served_without_private_caching(self):
+        import json
+        manifest = self.client.get('/manifest.webmanifest')
+        self.assertEqual(manifest.status_code, 200)
+        self.assertEqual(manifest['Content-Type'], 'application/manifest+json')
+        self.assertEqual(manifest['Cache-Control'], 'no-cache')
+        data = json.loads(manifest.content)
+        self.assertEqual((data['name'], data['short_name'], data['display'], data['scope']), ('ShopCoin', 'ShopCoin', 'standalone', '/'))
+        self.assertEqual(data['start_url'], '/app/')
+        from django.conf import settings
+        import struct
+        for icon in data['icons']:
+            icon_path = settings.BASE_DIR / 'static' / icon['src'].removeprefix('/static/')
+            self.assertTrue(icon_path.exists())
+            with icon_path.open('rb') as image_file:
+                header = image_file.read(24)
+            self.assertEqual(struct.unpack('>II', header[16:24]), tuple(int(value) for value in icon['sizes'].split('x')))
+        worker = self.client.get('/service-worker.js')
+        self.assertEqual(worker.status_code, 200)
+        self.assertEqual(worker['Service-Worker-Allowed'], '/')
+        self.assertIn(b"fetch(new Request(event.request, { cache: 'no-store' }))", worker.content)
+        self.assertNotIn(b'caches.put', worker.content)
+
+    def test_installed_start_route_resolves_to_user_role_dashboard(self):
+        self.client.force_login(self.customer)
+        self.assertRedirects(self.client.get('/app/'), '/customer/')
+        self.client.force_login(self.shopkeeper)
+        self.assertRedirects(self.client.get('/app/'), '/shopkeeper/')
+        self.client.force_login(self.admin)
+        self.assertRedirects(self.client.get('/app/'), '/admin/')
+
+
 class LanguagePreferenceTests(TestCase):
     def test_language_choice_is_saved_to_user_and_cookie(self):
         user = User.objects.create_user('language-user', password='StrongPass!482')

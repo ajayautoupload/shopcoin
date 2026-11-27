@@ -1,8 +1,10 @@
 {% extends 'base.html' %}
+{% load notification_tags %}
 {% block title %}Notifications · Shop Coin{% endblock %}
 {% block content %}
 <div class="container app-shell py-4">
-  <header class="page-heading"><span class="eyebrow">Shop Coin</span><h1>Notifications</h1><p>Your recent account and bill updates.</p></header>
+  {% unread_notification_count as unread_count %}
+  <header class="page-heading d-flex flex-wrap justify-content-between align-items-start gap-3"><div><span class="eyebrow">Shop Coin</span><h1>Notifications</h1><p>Your recent account and bill updates.</p></div>{% if unread_count %}<form method="post" action="{% url 'customers:mark_all_notifications_read' %}">{% csrf_token %}<button class="btn btn-outline-brand" type="submit">Mark all as read</button></form>{% endif %}</header>
   <section class="rules-card notification-list" aria-label="Notifications">
     {% for notification in notifications %}
       <article class="notification-card {% if not notification.read_at %}notification-unread{% endif %}">

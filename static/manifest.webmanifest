@@ -1,0 +1,15 @@
+{
+  "id": "/app/",
+  "name": "ShopCoin",
+  "short_name": "ShopCoin",
+  "description": "ShopCoin rewards and local shopping account",
+  "start_url": "/app/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f4f8f6",
+  "theme_color": "#136c55",
+  "icons": [
+    { "src": "/static/images/shopcoin-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/static/images/shopcoin-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

@@ -5,7 +5,10 @@ from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.static import serve
 from urllib.parse import urlencode
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
+from django.contrib.auth.decorators import login_required
+from django.contrib.staticfiles import finders
+from pathlib import Path
 from django.utils import translation
 from django.views.decorators.http import require_POST
 from django.views.decorators.http import require_GET
@@ -51,6 +54,38 @@ def csrf_failure(request, reason=''):
 
 def home(request):
     return render(request, 'core/home.html')
+
+
+@login_required
+def pwa_start(request):
+    """Route an installed PWA to the authenticated user's role dashboard."""
+    profile = getattr(request.user, 'profile', None)
+    if request.user.is_superuser:
+        return redirect('admin_dashboard')
+    if profile and profile.role == 'CUSTOMER':
+        return redirect('customers:dashboard')
+    if profile and profile.role == 'SHOPKEEPER':
+        return redirect('shops:dashboard')
+    return redirect('core:home')
+
+
+def pwa_manifest(request):
+    manifest = finders.find('manifest.webmanifest')
+    if not manifest:
+        return HttpResponse('PWA manifest unavailable', status=404)
+    response = HttpResponse(Path(manifest).read_text(encoding='utf-8'), content_type='application/manifest+json')
+    response['Cache-Control'] = 'no-cache'
+    return response
+
+
+def pwa_service_worker(request):
+    worker = finders.find('service-worker.js')
+    if not worker:
+        return HttpResponse('Service worker unavailable', status=404)
+    response = HttpResponse(Path(worker).read_text(encoding='utf-8'), content_type='application/javascript; charset=utf-8')
+    response['Cache-Control'] = 'no-cache'
+    response['Service-Worker-Allowed'] = '/'
+    return response
 
 
 def serve_local_media(request, path):

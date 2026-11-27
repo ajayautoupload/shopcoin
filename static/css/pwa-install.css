@@ -1,0 +1,4 @@
+.pwa-install-card{display:flex;align-items:center;justify-content:space-between;gap:1rem;border-color:var(--sc-border,#dce8e3);background:var(--sc-surface,#fff)}
+.pwa-install-card[hidden]{display:none!important}
+.pwa-install-card [data-pwa-help]{max-width:58rem}
+@media(max-width:575.98px){.pwa-install-card{align-items:stretch;flex-direction:column}.pwa-install-card .btn{width:100%}}

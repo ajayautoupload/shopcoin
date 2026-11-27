@@ -7,6 +7,8 @@
     <div><span class="eyebrow">Your rewards, all in one place</span><h1>Hello, {{ user.first_name|default:'Customer' }}</h1></div>
   </header>
 
+  {% include 'includes/pwa_install_card.html' %}
+
   <section class="wallet-rewards-card mt-3" aria-label="ShopCoin wallet breakdown">
     <div class="wallet-card-heading">
       <div class="wallet-brand-lockup"><span class="wallet-coin-mark"><i class="fa-solid fa-coins" aria-hidden="true"></i></span><span class="eyebrow">My ShopCoin wallet</span></div>

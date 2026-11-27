@@ -408,6 +408,24 @@ class BillFlowTests(TestCase):
         self.assertIsNotNone(owned.read_at)
         self.assertEqual(self.client.post(reverse('customers:open_notification', args=[other.pk])).status_code, 404)
 
+    def test_notification_bell_action_marks_only_current_customers_notifications_read(self):
+        own_one = InAppNotification.objects.create(user=self.customer_user, title='One', message='One')
+        own_two = InAppNotification.objects.create(user=self.customer_user, title='Two', message='Two')
+        other_user = User.objects.create_user('notification-bell-other', password='StrongPass!482')
+        UserProfile.objects.create(user=other_user, role=UserProfile.Role.CUSTOMER)
+        CustomerProfile.objects.create(user=other_user, connected_shop=self.shop, phone='9876500088')
+        foreign = InAppNotification.objects.create(user=other_user, title='Private bell', message='Private')
+        self.client.force_login(self.customer_user)
+        page = self.client.get(reverse('customers:dashboard'))
+        self.assertContains(page, 'notification-badge')
+        response = self.client.post(reverse('customers:mark_all_notifications_read'))
+        self.assertRedirects(response, reverse('customers:notification_inbox'))
+        own_one.refresh_from_db(); own_two.refresh_from_db(); foreign.refresh_from_db()
+        self.assertIsNotNone(own_one.read_at)
+        self.assertIsNotNone(own_two.read_at)
+        self.assertIsNone(foreign.read_at)
+        self.assertNotContains(self.client.get(reverse('customers:dashboard')), 'notification-badge')
+
     def test_bill_edit_window_is_enforced_on_detail_and_backend_at_ten_minutes(self):
         bill, _ = self.create()
         Bill.objects.filter(pk=bill.pk).update(issued_at=timezone.now() - timedelta(minutes=10, seconds=1))

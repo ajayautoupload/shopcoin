@@ -1,5 +1,6 @@
 from io import BytesIO
 from datetime import date, timedelta
+from decimal import Decimal
 from tempfile import gettempdir
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -11,6 +12,7 @@ from accounts.models import CustomerProfile, UserProfile
 from wallet.models import CoinLedger, CoinRule, CoinValue, Wallet
 from offers.models import ShopAd, ShopOffer
 from shops.models import Product, Shop
+from transactions.models import Credit
 from .services import connect_customer_to_shop
 
 User = get_user_model()
@@ -122,6 +124,25 @@ class CustomerShopExperienceTests(TestCase):
         connect_customer_to_shop(self.profile, self.shop)
         for name in ('customers:dashboard', 'customers:wallet', 'customers:shop'):
             self.assertEqual(self.client.get(reverse(name)).status_code, 200)
+
+    def test_customer_credit_page_summarizes_all_owned_shop_records_and_history(self):
+        credit = Credit.objects.create(shop=self.shop, customer=self.profile, original_amount='500.00', paid_amount='125.00', description='School clothes')
+        other_shop_credit = Credit.objects.create(shop=self.other_shop, customer=self.profile, original_amount='250.00', paid_amount='0.00')
+        Credit.objects.create(shop=self.other_shop, customer=self.profile, original_amount='75.00', paid_amount='75.00', status=Credit.Status.PAID)
+        response = self.client.get(reverse('customers:credit'))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['total_original'], Decimal('825.00'))
+        self.assertEqual(response.context['total_paid'], Decimal('200.00'))
+        self.assertEqual(response.context['total_remaining'], Decimal('625.00'))
+        self.assertContains(response, self.shop.name)
+        self.assertContains(response, self.other_shop.name)
+        self.assertContains(response, 'School clothes')
+        self.assertEqual(credit.pk, response.context['credits'].get(pk=credit.pk).pk)
+        self.assertEqual(other_shop_credit.pk, response.context['credits'].get(pk=other_shop_credit.pk).pk)
+
+    def test_customer_credit_page_explicitly_reports_no_outstanding(self):
+        response = self.client.get(reverse('customers:credit'))
+        self.assertContains(response, 'No Outstanding Credit')
 
     def test_bottom_navigation_marks_current_customer_page_active(self):
         response = self.client.get(reverse('customers:wallet'))

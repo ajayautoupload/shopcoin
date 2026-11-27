@@ -11,4 +11,6 @@ def unread_notification_count(context):
     profile = getattr(user, 'profile', None)
     if profile is None or profile.role != 'CUSTOMER':
         return 0
-    return user.shopcoin_notifications.filter(read_at__isnull=True).count()
+    return user.shopcoin_notifications.filter(read_at__isnull=True).exclude(
+        event_key__startswith='bill-redemption:',
+    ).exclude(url__startswith='/customer/redemptions/').count()

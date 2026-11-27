@@ -4,7 +4,7 @@ from django.views.decorators.http import require_POST
 from django.contrib.auth import views as auth_views
 from django.contrib.auth import logout
 from django.core.exceptions import ValidationError
-from django.db.models import Q
+from django.db.models import Case, DecimalField, ExpressionWrapper, F, Q, Sum, Value, When
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods
 from django.utils import timezone
@@ -17,7 +17,7 @@ from shops.models import Product, Shop
 from accounts.services import deactivate_customer_account
 from wallet.models import CoinRedemption, CoinRedemptionRequest, CoinRule, WebsiteEngagement
 from wallet.services import begin_website_engagement, get_customer_coin_summary, record_website_engagement_heartbeat
-from django.db.models import Count, Sum
+from django.db.models import Count
 from django.db.models.functions import Coalesce
 from decimal import Decimal
 from transactions.models import Bill
@@ -53,9 +53,27 @@ def dashboard(request):
 @customer_required
 def my_credit(request):
     profile = request.user.customer_profile
-    credits = Credit.objects.filter(customer=profile, shop=profile.connected_shop).select_related('shop', 'bill').prefetch_related('payments__coin_ledger') if profile.connected_shop_id else Credit.objects.none()
-    totals = credits.aggregate(original=Coalesce(Sum('original_amount'), Decimal('0.00')), paid=Coalesce(Sum('paid_amount'), Decimal('0.00')))
-    return render(request, 'customer/credit.html', {'credits': credits, 'total_original': totals['original'], 'total_paid': totals['paid'], 'total_remaining': totals['original'] - totals['paid']})
+    credits = Credit.objects.filter(customer=profile).exclude(status=Credit.Status.CANCELLED).select_related('shop', 'bill').prefetch_related('payments__reversal', 'payments__coin_ledger')
+    remaining = ExpressionWrapper(F('original_amount') - F('paid_amount'), output_field=DecimalField(max_digits=12, decimal_places=2))
+    outstanding = Case(
+        When(status__in=(Credit.Status.UNPAID, Credit.Status.PARTIAL), then=remaining),
+        default=Value(Decimal('0.00')), output_field=DecimalField(max_digits=12, decimal_places=2),
+    )
+    totals = credits.aggregate(
+        original=Coalesce(Sum('original_amount'), Decimal('0.00'), output_field=DecimalField(max_digits=12, decimal_places=2)),
+        paid=Coalesce(Sum('paid_amount'), Decimal('0.00'), output_field=DecimalField(max_digits=12, decimal_places=2)),
+        remaining=Coalesce(Sum(outstanding), Decimal('0.00'), output_field=DecimalField(max_digits=12, decimal_places=2)),
+    )
+    shop_summaries = credits.values('shop_id', 'shop__name').annotate(
+        original=Coalesce(Sum('original_amount'), Decimal('0.00'), output_field=DecimalField(max_digits=12, decimal_places=2)),
+        paid=Coalesce(Sum('paid_amount'), Decimal('0.00'), output_field=DecimalField(max_digits=12, decimal_places=2)),
+        outstanding=Coalesce(Sum(outstanding), Decimal('0.00'), output_field=DecimalField(max_digits=12, decimal_places=2)),
+    ).order_by('shop__name')
+    return render(request, 'customer/credit.html', {
+        'credits': credits, 'shop_summaries': shop_summaries,
+        'total_original': totals['original'], 'total_paid': totals['paid'],
+        'total_remaining': totals['remaining'],
+    })
 
 
 @customer_required
@@ -247,6 +265,17 @@ def notification_inbox(request):
         event_key__startswith='bill-redemption:',
     ).exclude(url__startswith='/customer/redemptions/').order_by('-created_at', '-pk')
     return render(request, 'customer/notifications.html', {'notifications': notifications})
+
+
+@customer_required
+@require_POST
+def mark_all_notifications_read(request):
+    from notifications.models import InAppNotification
+    notifications = InAppNotification.objects.filter(user=request.user, read_at__isnull=True).exclude(
+        event_key__startswith='bill-redemption:',
+    ).exclude(url__startswith='/customer/redemptions/')
+    notifications.update(read_at=timezone.now())
+    return redirect('customers:notification_inbox')
 
 
 @customer_required
