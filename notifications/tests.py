@@ -1,13 +1,17 @@
 import json
+import os
+import unittest
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
-from django.test import Client, TestCase
+from django.test import Client, TestCase, TransactionTestCase
 from django.urls import reverse
 
 from accounts.models import CustomerProfile, ShopkeeperProfile, UserProfile
 from shops.models import Shop
-from .models import ChatConversation, ChatMessage, InAppNotification
+from transactions.models import Bill
+from .chat_services import conversation_for
+from .models import ChatBroadcast, ChatConversation, ChatMessage, InAppNotification
 
 User = get_user_model()
 
@@ -69,9 +73,17 @@ class ShopChatTests(TestCase):
         self.assertContains(customer_response, 'Mango Market')
         self.assertContains(customer_response, 'Shop messages')
         self.client.force_login(self.owner)
+        self.customer.customer_profile.privacy_show_name = True
+        self.customer.customer_profile.save(update_fields=('privacy_show_name',))
         shop_response = self.client.get(reverse('messaging:shopkeeper_messages'))
         self.assertContains(shop_response, 'Customer messages')
         self.assertContains(shop_response, 'Ajay Saini')
+
+    def test_shopkeeper_contact_list_respects_customer_name_privacy(self):
+        self.client.force_login(self.owner)
+        response = self.client.get(reverse('messaging:shopkeeper_messages'))
+        self.assertNotContains(response, 'Ajay Saini')
+        self.assertContains(response, '9876543211')
 
     def test_customer_can_poll_and_read_only_own_incoming_messages(self):
         conversation = ChatConversation.objects.create(shop=self.shop, customer=self.customer.customer_profile)
@@ -139,4 +151,157 @@ class ShopChatTests(TestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(ChatMessage.objects.count(), 1)
         self.assertFalse(InAppNotification.objects.filter(user=self.customer).exists())
+
+    def test_shopkeeper_can_broadcast_to_selected_customers_and_request_is_idempotent(self):
+        second = self.make_customer('second', 'Second', 'Customer', '9876543213')
+        second.customer_profile.connected_shop = self.shop
+        second.customer_profile.save(update_fields=('connected_shop',))
+        self.client.force_login(self.owner)
+        request_id = uuid4()
+        url = reverse('messaging:shopkeeper_broadcast')
+        first = self._post(self.client, url, body='Selected update', message_id=request_id, customer_ids=[self.customer.customer_profile.pk])
+        retry = self._post(self.client, url, body='Selected update', message_id=request_id, customer_ids=[self.customer.customer_profile.pk])
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(retry.status_code, 200)
+        self.assertEqual(first.json()['sent_count'], 1)
+        self.assertEqual(ChatMessage.objects.count(), 1)
+        self.assertEqual(ChatMessage.objects.get().recipient, self.customer)
+        self.assertEqual(ChatBroadcast.objects.count(), 1)
+
+    def test_bill_message_uses_existing_authorized_bill_record(self):
+        bill = Bill.objects.create(
+            shop=self.shop, customer=self.customer.customer_profile, created_by=self.owner,
+            subtotal='2500.00', discount='0.00', total_amount='2500.00', paid_amount='1000.00',
+            payment_status=Bill.PaymentStatus.PARTIAL,
+        )
+        self.client.force_login(self.owner)
+        response = self._post(
+            self.client, reverse('messaging:shopkeeper_bill_send', args=(self.customer.customer_profile.pk,)),
+            body='', bill_id=bill.pk,
+        )
+        self.assertEqual(response.status_code, 201)
+        message = ChatMessage.objects.get()
+        self.assertEqual(message.message_type, ChatMessage.MessageType.BILL)
+        self.assertEqual(message.bill, bill)
+        self.assertEqual(response.json()['message']['bill']['number'], bill.bill_number)
+        self.assertEqual(response.json()['message']['bill']['remaining'], '1500.00')
+        self.client.force_login(self.customer)
+        customer_view = self.client.get(reverse('messaging:customer_messages'))
+        self.assertContains(customer_view, bill.bill_number)
+        self.assertContains(customer_view, reverse('customers:bill_detail', args=(bill.pk,)))
+
+    def test_bill_cannot_be_shared_to_another_customer_chat(self):
+        bill = Bill.objects.create(
+            shop=self.shop, customer=self.other_customer.customer_profile, created_by=self.owner,
+            subtotal='50.00', discount='0.00', total_amount='50.00',
+        )
+        self.client.force_login(self.owner)
+        response = self._post(
+            self.client, reverse('messaging:shopkeeper_bill_send', args=(self.customer.customer_profile.pk,)),
+            body='', bill_id=bill.pk,
+        )
+        self.assertEqual(response.status_code, 404)
+        self.assertFalse(ChatMessage.objects.exists())
+
+    def test_customer_cannot_access_another_customers_conversation_by_id(self):
+        conversation = conversation_for(self.shop, self.customer.customer_profile)
+        self.client.force_login(self.other_customer)
+        response = self.client.get(reverse('messaging:customer_conversation_poll', args=(conversation.pk,)))
+        self.assertEqual(response.status_code, 404)
+
+    def test_deleted_customer_cannot_access_historical_chat(self):
+        conversation = conversation_for(self.shop, self.customer.customer_profile)
+        self.customer.customer_profile.is_deleted = True
+        self.customer.customer_profile.save(update_fields=('is_deleted',))
+        response = self.client.get(reverse('messaging:customer_conversation_poll', args=(conversation.pk,)))
+        self.assertEqual(response.status_code, 404)
+
+    def test_messaging_page_uses_selected_language(self):
+        self.client.force_login(self.customer)
+        self.customer.profile.preferred_language = 'hi'
+        self.customer.profile.save(update_fields=('preferred_language',))
+        hindi = self.client.get(reverse('messaging:customer_messages'))
+        self.assertContains(hindi, 'दुकान के संदेश')
+        self.customer.profile.preferred_language = 'en'
+        self.customer.profile.save(update_fields=('preferred_language',))
+        english = self.client.get(reverse('messaging:customer_messages'))
+        self.assertContains(english, 'Shop messages')
+
+
+@unittest.skipIf(os.name == 'nt', 'Django Channels WebsocketCommunicator hangs on this Windows asyncio socket-pair implementation; run these transport tests on Linux.')
+class ChatWebsocketTests(TransactionTestCase):
+    reset_sequences = True
+
+    def setUp(self):
+        self.owner = User.objects.create_user('socket-shopkeeper', password='StrongPass!482')
+        UserProfile.objects.create(user=self.owner, role=UserProfile.Role.SHOPKEEPER)
+        ShopkeeperProfile.objects.create(user=self.owner, phone='9876543210')
+        self.shop = Shop.objects.create(
+            owner=self.owner, name='Socket Market', phone='9876543210', email='', address='1 Main Street',
+            city='Pune', state='Maharashtra', pincode='411001', status=Shop.Status.APPROVED,
+        )
+        self.customer = User.objects.create_user('socket-customer', password='StrongPass!482', first_name='Socket', last_name='Customer')
+        UserProfile.objects.create(user=self.customer, role=UserProfile.Role.CUSTOMER)
+        CustomerProfile.objects.create(user=self.customer, phone='9876543211', connected_shop=self.shop)
+        self.conversation = conversation_for(self.shop, self.customer.customer_profile)
+        self.client = Client()
+
+    def _socket(self, user, path):
+        from channels.testing import WebsocketCommunicator
+        from config.asgi import application
+        self.client.force_login(user)
+        headers = [
+            (b'cookie', f"sessionid={self.client.cookies['sessionid'].value}".encode()),
+            (b'origin', b'http://testserver'),
+        ]
+        return WebsocketCommunicator(application, path, headers=headers)
+
+    def test_authenticated_participant_receives_new_message_over_websocket(self):
+        from asgiref.sync import async_to_sync
+        from asgiref.sync import sync_to_async
+        communicator = self._socket(self.customer, f'/ws/messages/{self.conversation.pk}/')
+        async def exercise():
+            connected, _ = await communicator.connect()
+            if not connected:
+                return False, None
+            self.client.force_login(self.owner)
+            response = await sync_to_async(self.client.post, thread_sensitive=False)(
+                reverse('messaging:shopkeeper_send', args=(self.customer.customer_profile.pk,)),
+                data=json.dumps({'body': 'Instant hello', 'client_message_id': str(uuid4())}),
+                content_type='application/json',
+            )
+            event = await communicator.receive_json_from(timeout=2)
+            if event.get('event') != 'message':
+                event = await communicator.receive_json_from(timeout=2)
+            await communicator.disconnect()
+            return response.status_code == 201, event
+        ok, event = async_to_sync(exercise)()
+        self.assertTrue(ok)
+        self.assertEqual(event['message']['body'], 'Instant hello')
+
+    def test_anonymous_websocket_is_rejected(self):
+        from asgiref.sync import async_to_sync
+        from channels.testing import WebsocketCommunicator
+        from config.asgi import application
+        communicator = WebsocketCommunicator(
+            application, f'/ws/messages/{self.conversation.pk}/',
+            headers=[(b'origin', b'http://testserver')],
+        )
+        async def connect():
+            return await communicator.connect()
+        connected, code = async_to_sync(connect)()
+        self.assertFalse(connected)
+        self.assertEqual(code, 4401)
+
+    def test_unrelated_user_cannot_subscribe_to_conversation(self):
+        from asgiref.sync import async_to_sync
+        outsider = User.objects.create_user('socket-outsider', password='StrongPass!482')
+        UserProfile.objects.create(user=outsider, role=UserProfile.Role.CUSTOMER)
+        CustomerProfile.objects.create(user=outsider, phone='9876543212')
+        communicator = self._socket(outsider, f'/ws/messages/{self.conversation.pk}/')
+        async def connect():
+            return await communicator.connect()
+        connected, code = async_to_sync(connect)()
+        self.assertFalse(connected)
+        self.assertEqual(code, 4403)
 

@@ -32,18 +32,49 @@ class ChatConversation(models.Model):
 
 
 class ChatMessage(models.Model):
+    class MessageType(models.TextChoices):
+        TEXT = 'TEXT', 'Text'
+        BILL = 'BILL', 'Bill'
+
     conversation = models.ForeignKey(ChatConversation, on_delete=models.CASCADE, related_name='messages')
     sender = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='chat_messages_sent')
     recipient = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='chat_messages_received')
     client_message_id = models.UUIDField(default=uuid.uuid4)
-    body = models.CharField(max_length=2000)
+    body = models.CharField(max_length=2000, blank=True)
+    message_type = models.CharField(max_length=8, choices=MessageType.choices, default=MessageType.TEXT)
+    bill = models.ForeignKey('transactions.Bill', null=True, blank=True, on_delete=models.PROTECT, related_name='chat_messages')
+    broadcast = models.ForeignKey('notifications.ChatBroadcast', null=True, blank=True, on_delete=models.PROTECT, related_name='messages')
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     read_at = models.DateTimeField(null=True, blank=True, db_index=True)
 
     class Meta:
         ordering = ('created_at', 'pk')
-        constraints = [models.UniqueConstraint(fields=('conversation', 'client_message_id'), name='unique_chat_client_message')]
+        constraints = [
+            models.UniqueConstraint(fields=('conversation', 'client_message_id'), name='unique_chat_client_message'),
+            models.CheckConstraint(
+                condition=(models.Q(message_type='TEXT', bill__isnull=True) | models.Q(message_type='BILL', bill__isnull=False)),
+                name='chat_message_type_bill_consistent',
+            ),
+        ]
         indexes = [models.Index(fields=('recipient', 'read_at', 'created_at'), name='chat_recipient_read_idx')]
 
     def __str__(self):
         return f'Message {self.pk} in conversation {self.conversation_id}'
+
+
+class ChatBroadcast(models.Model):
+    shop = models.ForeignKey('shops.Shop', on_delete=models.CASCADE, related_name='chat_broadcasts')
+    sender = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='chat_broadcasts_sent')
+    client_broadcast_id = models.UUIDField()
+    body = models.CharField(max_length=2000)
+    recipient_count = models.PositiveIntegerField(default=0)
+    sent_count = models.PositiveIntegerField(default=0)
+    failed_count = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ('-created_at', '-pk')
+        constraints = [models.UniqueConstraint(fields=('shop', 'client_broadcast_id'), name='unique_chat_broadcast_request')]
+
+    def __str__(self):
+        return f'Broadcast {self.pk} for {self.shop.name}'

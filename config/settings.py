@@ -113,7 +113,29 @@ INSTALLED_APPS = [
     'referrals',
     'notifications',
     'reports',
+    'channels',
 ]
+
+# WebSocket traffic uses Redis in production. The in-memory layer is only a
+# development fallback and is not shared across processes/instances.
+REDIS_URL = os.environ.get('REDIS_URL', '').strip()
+ASGI_APPLICATION = 'config.asgi.application'
+IS_PRODUCTION = not DEBUG or bool(render_hostname) or os.environ.get('RENDER', '').strip().lower() == 'true'
+if IS_PRODUCTION and not REDIS_URL:
+    raise RuntimeError('REDIS_URL must be configured in production for messaging WebSockets.')
+if REDIS_URL:
+    CHANNEL_LAYERS = {
+        'default': {
+            'BACKEND': 'channels_redis.core.RedisChannelLayer',
+            'CONFIG': {'hosts': [REDIS_URL]},
+        }
+    }
+else:
+    logging.getLogger('django').warning(
+        'REDIS_URL is not configured; using process-local in-memory channels for development only. '
+        'WebSocket delivery will not work across multiple processes. HTTP polling remains available.'
+    )
+    CHANNEL_LAYERS = {'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}}
 
 MEDIA_STORAGE = resolve_media_storage(os.environ, debug=DEBUG)
 MEDIA_STORAGE_BUCKET = MEDIA_STORAGE['bucket']

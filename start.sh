@@ -15,4 +15,4 @@ else
     echo "Superuser creation skipped; set DJANGO_SUPERUSER_USERNAME and DJANGO_SUPERUSER_PASSWORD to enable it."
 fi
 
-exec gunicorn config.wsgi:application --bind "0.0.0.0:${PORT:-10000}"
+exec daphne -b 0.0.0.0 -p "${PORT:-10000}" config.asgi:application

@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import ChatConversation, ChatMessage, InAppNotification
+from .models import ChatBroadcast, ChatConversation, ChatMessage, InAppNotification
 
 
 @admin.register(InAppNotification)
@@ -42,7 +42,23 @@ class ChatMessageAdmin(admin.ModelAdmin):
     list_display = ('id', 'conversation', 'sender', 'recipient', 'created_at', 'read_at')
     list_filter = ('created_at', 'read_at')
     search_fields = ('body', 'sender__username', 'recipient__username', 'conversation__shop__name')
-    readonly_fields = ('conversation', 'sender', 'recipient', 'client_message_id', 'body', 'created_at', 'read_at')
+    readonly_fields = ('conversation', 'sender', 'recipient', 'client_message_id', 'body', 'message_type', 'bill', 'broadcast', 'created_at', 'read_at')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(ChatBroadcast)
+class ChatBroadcastAdmin(admin.ModelAdmin):
+    list_display = ('shop', 'sender', 'recipient_count', 'sent_count', 'failed_count', 'created_at')
+    search_fields = ('shop__name', 'body', 'sender__username')
+    readonly_fields = ('shop', 'sender', 'client_broadcast_id', 'body', 'recipient_count', 'sent_count', 'failed_count', 'created_at')
 
     def has_add_permission(self, request):
         return False
