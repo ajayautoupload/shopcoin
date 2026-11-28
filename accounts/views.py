@@ -37,6 +37,16 @@ class CustomerLoginView(LoginView):
 class ShopCoinLogoutView(LogoutView):
     next_page = 'core:home'
 
+    def post(self, request, *args, **kwargs):
+        profile = getattr(request.user, 'profile', None)
+        if request.user.is_superuser:
+            self.next_page = '/admin/login/'
+        elif profile and profile.role == UserProfile.Role.CUSTOMER:
+            self.next_page = 'customers:login'
+        elif profile and profile.role == UserProfile.Role.SHOPKEEPER:
+            self.next_page = 'accounts:login'
+        return super().post(request, *args, **kwargs)
+
 
 def role_redirect(request):
     if not request.user.is_authenticated:

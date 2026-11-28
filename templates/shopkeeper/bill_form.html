@@ -9,7 +9,7 @@
     <p>{{ customer.phone }} · Bill number and date are generated when submitted.</p>
   </header>
 
-  <form method="post" id="bill-form" class="panel-card mt-3 bill-form">
+  <form method="post" id="bill-form" class="panel-card mt-3 bill-form" data-loading>
     {% csrf_token %}
     {{ form.idempotency_key }}
     {% if not has_active_coin_rule %}<div class="alert alert-warning">Coin earning rule is not configured for this shop. Please configure a Coin Rule before creating the bill.</div>{% endif %}

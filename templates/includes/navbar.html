@@ -31,7 +31,8 @@
         <a class="desktop-nav-link {% if request.resolver_match.url_name == 'wallet' %}active{% endif %}" href="{% url 'customers:wallet' %}">Wallet</a>
         <a class="desktop-nav-link {% if request.resolver_match.url_name == 'credit' %}active{% endif %}" href="{% url 'customers:credit' %}">Udhar / Credit</a>
         <a class="desktop-nav-link {% if request.resolver_match.url_name == 'coin_rules' %}active{% endif %}" href="{% url 'customers:coin_rules' %}">Coin Rules</a>
-        <a class="desktop-nav-link" href="{% url 'customers:profile' %}">Profile</a>
+        <a class="desktop-nav-link {% if request.resolver_match.url_name == 'customer_messages' %}active{% endif %}" href="{% url 'messaging:customer_messages' %}">Messages {% unread_chat_count as unread_chats %}<span class="chat-unread-badge" data-chat-unread {% if not unread_chats %}style="display:none"{% endif %}>{{ unread_chats|default:'' }}</span></a>
+        <a class="desktop-nav-link {% if request.resolver_match.url_name == 'profile' or request.resolver_match.url_name == 'edit_profile' %}active{% endif %}" href="{% url 'customers:profile' %}">Profile</a>
         <form method="post" action="{% url 'accounts:logout' %}" class="d-inline">{% csrf_token %}<button class="btn btn-outline-brand btn-sm" type="submit">Log out</button></form>
       </div></div>
     {% elif user.is_authenticated and not user.is_superuser and user.profile.role == 'SHOPKEEPER' %}
@@ -48,7 +49,8 @@
         <a class="desktop-nav-link {% if request.resolver_match.url_name == 'sales' %}active{% endif %}" href="{% url 'shops:sales' %}">Orders</a>
         <a class="desktop-nav-link {% if request.resolver_match.url_name == 'coin_rules' %}active{% endif %}" href="{% url 'shops:coin_rules' %}">Coin Rules</a>
         <a class="desktop-nav-link {% if request.resolver_match.url_name == 'credits' %}active{% endif %}" href="{% url 'shops:credits' %}">Udhar</a>
-        <a class="desktop-nav-link" href="{% url 'shops:profile' %}">Profile</a>
+        <a class="desktop-nav-link {% if request.resolver_match.url_name == 'shopkeeper_messages' or request.resolver_match.url_name == 'shopkeeper_chat' %}active{% endif %}" href="{% url 'messaging:shopkeeper_messages' %}">Messages {% unread_chat_count as unread_chats %}<span class="chat-unread-badge" data-chat-unread {% if not unread_chats %}style="display:none"{% endif %}>{{ unread_chats|default:'' }}</span></a>
+        <a class="desktop-nav-link {% if request.resolver_match.url_name == 'profile' %}active{% endif %}" href="{% url 'shops:profile' %}">Profile</a>
         <form method="post" action="{% url 'accounts:logout' %}" class="d-inline">{% csrf_token %}<button class="btn btn-outline-brand btn-sm" type="submit">Log out</button></form>
       </div></div>
     {% else %}

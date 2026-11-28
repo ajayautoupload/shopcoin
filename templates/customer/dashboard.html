@@ -5,6 +5,7 @@
 <div class="container app-shell customer-home py-4">
   <header class="customer-welcome">
     <div><span class="eyebrow">Your rewards, all in one place</span><h1>Hello, {{ user.first_name|default:'Customer' }}</h1></div>
+    {% if shop %}<a class="btn btn-outline-brand btn-sm" href="{% url 'messaging:customer_messages' %}"><i class="fa-regular fa-comments me-1" aria-hidden="true"></i>Messages</a>{% endif %}
   </header>
 
   {% include 'includes/pwa_install_card.html' %}

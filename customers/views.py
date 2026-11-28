@@ -144,15 +144,11 @@ def wallet(request):
     redemptions = CoinRedemption.objects.filter(customer=profile).select_related('shop').order_by('-redeemed_at')
     redemptions = redemptions.select_related('source_bill', 'applied_bill')
     redemption_requests = CoinRedemptionRequest.objects.filter(customer=profile).select_related('shop', 'source_bill', 'redemption__applied_bill').order_by('-created_at')
-    from notifications.models import InAppNotification
-    notifications = InAppNotification.objects.filter(user=request.user).exclude(
-        event_key__startswith='bill-redemption:',
-    ).exclude(url__startswith='/customer/redemptions/').order_by('-created_at')[:10]
     return render(request, 'customer/wallet.html', {
         'profile': profile, 'shop': profile.connected_shop, 'wallet': wallet,
         'coin_summary': coin_summary, 'rules': rules, 'redemptions': redemptions,
         'entries': wallet.entries.all()[:10], 'redemption_requests': redemption_requests,
-        'redemptions': redemptions, 'notifications': notifications,
+        'redemptions': redemptions,
     })
 
 
@@ -183,7 +179,13 @@ def coin_rules(request):
     shop = profile.connected_shop
     rules = CoinRule.objects.filter(shop=shop, is_active=True, purchase_amount__in=(Decimal('1000.00'), Decimal('5000.00'), Decimal('10000.00'))) if shop else CoinRule.objects.none()
     ranges = {Decimal('1000.00'): '₹1,000–₹4,999', Decimal('5000.00'): '₹5,000–₹9,999', Decimal('10000.00'): '₹10,000+'}
-    rule_slabs = [{'rule': rule, 'range': ranges[rule.purchase_amount], 'total_value': Decimal(rule.coins_awarded) * rule.coin_value_per_coin} for rule in rules if rule.purchase_amount in ranges]
+    rule_slabs = [{
+        'rule': rule,
+        'range': ranges[rule.purchase_amount],
+        'example_amount': rule.purchase_amount,
+        'coins_earned': int(rule.purchase_amount // Decimal('100')) if rule.purchase_amount >= Decimal('1000.00') else 0,
+        'total_value': (Decimal(int(rule.purchase_amount // Decimal('100'))) * rule.coin_value_per_coin).quantize(Decimal('0.01')),
+    } for rule in rules if rule.purchase_amount in ranges]
     return render(request, 'shared/coin_rules.html', {
         'shop': shop, 'rules': rules,
         'rule_slabs': rule_slabs,

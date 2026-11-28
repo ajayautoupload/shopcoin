@@ -17,4 +17,20 @@ document.addEventListener('DOMContentLoaded', () => {
     image.addEventListener('error', useFallback, { once: true });
     if (image.complete && image.naturalWidth === 0) useFallback();
   });
+
+  document.addEventListener('submit', (event) => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement) || !form.matches('[data-loading]') || form.dataset.submitting === 'true') return;
+    form.dataset.submitting = 'true';
+    const button = event.submitter || form.querySelector('button[type="submit"], input[type="submit"]');
+    if (!button) return;
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+    if (button instanceof HTMLButtonElement) {
+      const spinner = document.createElement('span');
+      spinner.className = 'spinner-border spinner-border-sm ms-2';
+      spinner.setAttribute('aria-hidden', 'true');
+      button.append(spinner);
+    }
+  }, true);
 });

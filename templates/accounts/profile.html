@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% block title %}Edit profile · Shop Coin{% endblock %}
 {% block content %}
-<div class="container app-shell py-4"><div class="form-panel profile-edit-panel"><a class="back-link" href="{% url 'customers:profile' %}"><i class="fa-solid fa-arrow-left"></i> Profile</a><span class="eyebrow d-block mt-4">Account settings</span><h1 class="h3 mt-2">Edit profile</h1><p class="text-muted">Update your contact details and preferences.</p>
+<div class="container app-shell py-4"><div class="form-panel profile-edit-panel">{% if user.profile.role == 'SHOPKEEPER' %}<a class="back-link" href="{% url 'shops:dashboard' %}"><i class="fa-solid fa-arrow-left"></i> Profile</a>{% else %}<a class="back-link" href="{% url 'customers:profile' %}"><i class="fa-solid fa-arrow-left"></i> Profile</a>{% endif %}<span class="eyebrow d-block mt-4">Account settings</span><h1 class="h3 mt-2">Edit profile</h1><p class="text-muted">Update your contact details and preferences.</p>
   <form method="post" enctype="multipart/form-data" novalidate>{% csrf_token %}{% for field in form %}<div class="mb-3"><label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}{% for error in field.errors %}<div class="invalid-feedback d-block">{{ error }}</div>{% endfor %}</div>{% endfor %}{% for error in form.non_field_errors %}<div class="alert alert-danger">{{ error }}</div>{% endfor %}<button type="submit" class="btn btn-brand btn-lg w-100">Save changes</button></form>
-</div></div>
+</div>{% if user.profile.role == 'SHOPKEEPER' %}<form method="post" action="{% url 'accounts:logout' %}" class="form-panel mt-3">{% csrf_token %}<button type="submit" class="btn btn-outline-danger w-100"><i class="fa-solid fa-arrow-right-from-bracket me-2"></i>Log out</button></form>{% endif %}</div>
 {% endblock %}

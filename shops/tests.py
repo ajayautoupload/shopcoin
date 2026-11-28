@@ -50,20 +50,22 @@ class ShopFlowTests(TestCase):
         response = self.client.get(reverse('shops:shop_create'))
         self.assertContains(response, 'placeholder="Enter Your Shop Name"', html=False)
 
-    def test_dashboard_credit_summary_uses_live_outstanding_and_new_credit_amounts(self):
+    def test_credit_tab_uses_live_outstanding_and_new_credit_amounts(self):
         shop = Shop.objects.create(owner=self.owner, **self.shop_data)
         customer = self.customer.customer_profile
         Credit.objects.create(shop=shop, customer=customer, created_by=self.owner, original_amount='500.00', paid_amount='100.00')
         Credit.objects.create(shop=shop, customer=customer, created_by=self.owner, original_amount='250.00', paid_amount='250.00', status=Credit.Status.PAID)
         Credit.objects.create(shop=shop, customer=customer, created_by=self.owner, original_amount='900.00', status=Credit.Status.CANCELLED)
         self.client.force_login(self.owner)
-        response = self.client.get(reverse('shops:dashboard'))
+        response = self.client.get(reverse('shops:credits'))
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.context['total_udhar'], Decimal('400.00'))
-        self.assertEqual(response.context['udhar_customers'], 1)
-        self.assertEqual(response.context['today_udhar'], Decimal('750.00'))
-        self.assertEqual(response.context['month_udhar'], Decimal('750.00'))
-        self.assertContains(response, 'Total Udhar / Total Outstanding Credit')
+        self.assertEqual(response.context['summary']['outstanding'], Decimal('400.00'))
+        self.assertEqual(response.context['summary']['customers'], 1)
+        self.assertEqual(response.context['summary']['today'], Decimal('750.00'))
+        self.assertEqual(response.context['summary']['month'], Decimal('750.00'))
+        self.assertContains(response, 'Total outstanding')
+        dashboard = self.client.get(reverse('shops:dashboard'))
+        self.assertNotContains(dashboard, 'Total Udhar / Total Outstanding Credit')
 
     def test_admin_can_approve_and_reject(self):
         shop = Shop.objects.create(owner=self.owner, **self.shop_data)

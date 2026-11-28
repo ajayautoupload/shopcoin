@@ -28,4 +28,7 @@ html[data-theme="dark"] .landing-copy h1,html[data-theme="dark"] .landing-subhea
 html[data-theme="dark"] .landing-description,html[data-theme="dark"] .landing-trust{color:#b1c0b8}
 html[data-theme="dark"] .landing-copy>.eyebrow,html[data-theme="dark"] .landing-float{background:#1b2923;color:#edf4f0;border-color:#34463e}
 html[data-theme="dark"] .audience-card,html[data-theme="dark"] .audience-section .feature-card{background:#1b2923;color:#edf4f0;border-color:#34463e}
+html[data-theme="dark"] .credit-tab-summary article{background:#1b2923;color:#edf4f0;border-color:#34463e}
+html[data-theme="dark"] .compact-credit-card .credit-facts>span{background:#142019;color:#b1c0b8}
+html[data-theme="dark"] .compact-credit-card .credit-facts b{color:#edf4f0}
 @media(max-width:575.98px){.landing-copy h1{font-size:clamp(2.8rem,13.5vw,4.3rem);line-height:1.04}.site-preferences summary{padding:.5rem .6rem}.site-preferences-panel{right:0}}

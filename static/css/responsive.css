@@ -296,6 +296,18 @@ body:has(.bottom-nav) .main-content {
 /* Credit / Udhar cards remain readable without horizontal scrolling. */
 .credit-list { display: grid; gap: 1rem; }
 .credit-card, .credit-summary { min-width: 0; overflow-wrap: anywhere; }
+.credit-tab-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .55rem; margin-bottom: .75rem; }
+.credit-tab-summary article { min-width: 0; display: flex; flex-direction: column; gap: .2rem; padding: .65rem .75rem; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.credit-tab-summary article span { color: var(--muted); font-size: .76rem; }
+.credit-tab-summary article strong { font-size: 1rem; overflow-wrap: anywhere; }
+.compact-credit-card { padding: .8rem 1rem; border-radius: 14px; }
+.compact-credit-card .section-title-row { margin-bottom: .45rem; }
+.compact-credit-card .credit-facts { gap: .4rem; margin: .45rem 0; }
+.compact-credit-card .credit-facts > span { padding: .45rem .55rem; border-radius: 9px; background: #f5f9f6; font-size: .78rem; }
+.compact-credit-card .credit-facts b { display: block; font-size: .92rem; }
+.compact-credit-card .btn { margin-top: .45rem !important; }
+.credit-history { border-top: 1px solid var(--line); padding-top: .45rem; }
+.credit-history summary { cursor: pointer; color: var(--brand); font-size: .84rem; font-weight: 650; }
 .credit-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .65rem; margin: 1rem 0; }
 .credit-facts span { display: grid; gap: .2rem; color: #69736f; font-size: .9rem; }
 .credit-facts b { color: #17231f; font-size: 1rem; }
@@ -308,6 +320,15 @@ body:has(.bottom-nav) .main-content {
 .credit-payment span { text-align: right; color: #69736f; }
 .credit-payment small { grid-column: 1 / -1; color: #69736f; overflow-wrap: anywhere; }
 .credit-form { max-width: 46rem; }
+@media (max-width: 767.98px) {
+  .credit-tab-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem; }
+  .credit-tab-summary article { padding: .55rem .65rem; }
+  .credit-tab-summary article strong { font-size: .92rem; }
+  .compact-credit-card { padding: .72rem; }
+  .compact-credit-card .credit-facts { gap: .3rem; }
+  .compact-credit-card .credit-facts > span { padding: .38rem; font-size: .72rem; }
+  .compact-credit-card .credit-facts b { font-size: .84rem; }
+}
 @media (max-width: 380px) { .credit-facts { grid-template-columns: 1fr; } }
 
 .bill-payment-field .form-control { width: 100%; min-height: 50px; font-size: 1.05rem; }

@@ -9,7 +9,7 @@
     <p>Customer: {{ bill.customer.user.get_full_name|default:'Customer' }} · {{ bill.customer.phone }}</p>
     <p class="text-muted">Edit window closes {{ edit_deadline|date:'d M Y, H:i:s' }}. Existing coin redemption remains applied; purchase coins are recalculated from the revised actual payment.</p>
     {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
-    <form method="post" id="bill-edit-form" novalidate>
+    <form method="post" id="bill-edit-form" novalidate data-loading>
       {% csrf_token %}
       {{ item_formset.management_form }}
       <div id="bill-item-rows" data-prefix="{{ item_formset.prefix }}">

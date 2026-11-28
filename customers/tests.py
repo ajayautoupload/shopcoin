@@ -14,6 +14,7 @@ from offers.models import ShopAd, ShopOffer
 from shops.models import Product, Shop
 from transactions.models import Credit
 from .services import connect_customer_to_shop
+from notifications.models import InAppNotification
 
 User = get_user_model()
 
@@ -103,7 +104,10 @@ class CustomerShopExperienceTests(TestCase):
         self.assertContains(response, 'Bills below ₹1,000 earn no purchase coins')
         self.assertContains(response, '₹10.00')
         self.assertContains(response, 'Total coin value')
-        self.assertNotContains(response, '₹100.00')
+        self.assertEqual([slab['coins_earned'] for slab in response.context['rule_slabs']], [10, 50, 100])
+        self.assertEqual([slab['total_value'] for slab in response.context['rule_slabs']], [Decimal('100.00'), Decimal('600.00'), Decimal('1500.00')])
+        self.assertContains(response, '₹100.00')
+        self.assertContains(response, '₹600.00')
         self.assertNotContains(response, 'Earn 99 coins')
 
     def test_direct_product_url_cannot_access_another_shops_product(self):
@@ -198,6 +202,12 @@ class CustomerDeletionAndWalletTests(TestCase):
         self.assertContains(response, 'Each coin keeps the value it had when earned.')
         self.assertContains(response, '₹10.00')
         self.assertContains(response, '₹1200.00')
+
+    def test_wallet_does_not_display_in_app_notifications(self):
+        InAppNotification.objects.create(user=self.user, title='Account update', message='Private notification')
+        response = self.client.get(reverse('customers:wallet'))
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, 'Private notification')
 
     def test_customer_deletion_deactivates_resets_balance_and_preserves_ledger(self):
         self.assertEqual(self.client.get(reverse('customers:delete_account')).status_code, 200)

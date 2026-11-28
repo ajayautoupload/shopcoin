@@ -28,6 +28,7 @@ urlpatterns = [
     path('admin/', admin_dashboard, name='admin_dashboard'),
     path('admin/', admin.site.urls),
     path('webhooks/', include('notifications.urls')),
+    path('', include(('notifications.chat_urls', 'messaging'), namespace='messaging')),
     path('', include('core.urls')),
     path('', include('accounts.urls')),
     path('', include('customers.urls')),
