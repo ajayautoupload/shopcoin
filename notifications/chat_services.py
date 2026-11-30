@@ -91,12 +91,19 @@ def send_bill_message(conversation, sender, bill, client_message_id):
 
 
 @transaction.atomic
-def send_broadcast(shop, sender, body, client_broadcast_id, customer_ids=None, audience='all'):
+def send_broadcast(shop, sender, body, client_broadcast_id, customer_ids=None, audience='all', message_mode='custom'):
     body = (body or '').strip()
     if sender.pk != shop.owner_id:
         raise ValidationError('Only this shopkeeper can send a broadcast.')
-    if not body or len(body) > 2000:
+    if message_mode not in {'custom', 'auto'}:
+        raise ValidationError('Invalid message type.')
+    if message_mode == 'custom' and (not body or len(body) > 2000):
         raise ValidationError('Message must contain 1 to 2,000 characters.')
+    if message_mode == 'auto':
+        if audience == 'outstanding':
+            body = '[Automatic private Udhar reminder]'
+        else:
+            body = '[Automatic shop message]'
     try:
         request_id = UUID(str(client_broadcast_id))
     except (ValueError, TypeError, AttributeError):
@@ -148,7 +155,20 @@ def send_broadcast(shop, sender, body, client_broadcast_id, customer_ids=None, a
     for customer in recipient_list:
         conversation = conversation_for(shop, customer)
         customer_body = body
-        if audience == 'outstanding':
+        if message_mode == 'auto':
+            hindi = getattr(getattr(customer.user, 'profile', None), 'preferred_language', 'en') == 'hi'
+            customer_name = customer.user.first_name.strip() or ('ग्राहक' if hindi else 'there')
+            if audience == 'outstanding':
+                due = outstanding_by_customer[customer.pk]
+                if hindi:
+                    customer_body = f'नमस्ते {customer_name} जी, आपकी दुकान {shop.name} पर कुल ₹{due["total"]:.2f} का उधार बाकी है। कृपया सुविधानुसार भुगतान करें।'
+                else:
+                    customer_body = f'Hello {customer_name}, you have ₹{due["total"]:.2f} outstanding at {shop.name}. Please pay when convenient.'
+            elif hindi:
+                customer_body = f'{shop.name} की ओर से नमस्ते {customer_name} जी। हमसे जुड़े रहने के लिए धन्यवाद।'
+            else:
+                customer_body = f'Hello {customer_name}, a message from {shop.name}. Thank you for staying connected with us.'
+        elif audience == 'outstanding':
             due = outstanding_by_customer[customer.pk]
             hindi = getattr(getattr(customer.user, 'profile', None), 'preferred_language', 'en') == 'hi'
             due_details = '\n'.join(f'• {line}' for line in due['bills'])

@@ -77,7 +77,8 @@ class ShopChatTests(TestCase):
         self.customer.customer_profile.privacy_show_name = True
         self.customer.customer_profile.save(update_fields=('privacy_show_name',))
         shop_response = self.client.get(reverse('messaging:shopkeeper_messages'))
-        self.assertContains(shop_response, 'Customer messages')
+        self.assertContains(shop_response, 'Chat')
+        self.assertNotContains(shop_response, 'Customer messages')
         self.assertContains(shop_response, 'Ajay Saini')
 
     def test_shopkeeper_contact_list_respects_customer_name_privacy(self):
@@ -197,6 +198,31 @@ class ShopChatTests(TestCase):
         self.assertNotIn('₹200.00', first_message.body)
         self.assertIn('₹200.00', second_message.body)
         self.assertNotIn(first_bill.bill_number, second_message.body)
+
+    def test_automatic_udhar_reminder_is_personalized_private_and_excludes_zero_balance(self):
+        self.customer.profile.preferred_language = 'hi'
+        self.customer.profile.save(update_fields=('preferred_language',))
+        bill = Bill.objects.create(
+            shop=self.shop, customer=self.customer.customer_profile, created_by=self.owner,
+            subtotal='800.00', discount='0.00', total_amount='800.00', paid_amount='0.00',
+            payment_status=Bill.PaymentStatus.UNPAID,
+        )
+        Credit.objects.create(
+            shop=self.shop, customer=self.customer.customer_profile, bill=bill,
+            created_by=self.owner, original_amount='800.00', paid_amount='100.00',
+        )
+        self.client.force_login(self.owner)
+        response = self._post(
+            self.client, reverse('messaging:shopkeeper_broadcast'), body='',
+            message_mode='auto', audience='outstanding',
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(ChatMessage.objects.count(), 1)
+        message = ChatMessage.objects.get()
+        self.assertEqual(message.recipient, self.customer)
+        self.assertIn('Ajay जी', message.body)
+        self.assertIn('₹700.00', message.body)
+        self.assertNotIn('Other Person', message.body)
 
     def test_disabled_customer_notification_preference_is_respected(self):
         profile = self.customer.customer_profile

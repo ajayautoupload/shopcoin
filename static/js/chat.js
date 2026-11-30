@@ -56,12 +56,12 @@
       if (document.hidden) return;
       try {
         const data = await request(`${chat.dataset.pollUrl}?after=${cursor}`, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
-        let addedIncoming = false; data.messages.forEach((message) => { addedIncoming = append(message, true) || addedIncoming; });
-        setUnread(data.unread); if (addedIncoming) refreshRead();
+        data.messages.forEach((message) => append(message, true));
+        setUnread(data.unread);
       } catch (_) {}
     };
     const startFallback = () => {
-      if (!fallbackTimer) fallbackTimer = window.setInterval(poll, 4500);
+      if (!fallbackTimer) { poll(); fallbackTimer = window.setInterval(poll, 4500); }
       if (connection) connection.textContent = labels().reconnecting;
     };
     const connect = () => {
@@ -140,19 +140,19 @@
       catch (error) { status.textContent = error.message || labels().failed; button.disabled = false; }
     });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { poll(); if (!socket || socket.readyState > 1) connect(); } });
-    refreshRead(); poll(); connect();
+    connect();
   }
   document.querySelector('[data-broadcast-form]')?.addEventListener('submit', async (event) => {
-    event.preventDefault(); const form = event.currentTarget; const body = form.elements.body.value.trim();
+    event.preventDefault(); const form = event.currentTarget; const messageMode = form.elements.message_mode?.value || 'custom'; const body = form.elements.body.value.trim();
     const audience = form.elements.audience?.value || 'all';
     const selected = Array.from(form.querySelectorAll('input[name="customer_ids"]:checked'), (input) => input.value);
     const availableCount = Array.from(form.querySelectorAll('input[name="customer_ids"]')).filter((input) => input.closest('label')?.hidden !== true).length;
     const count = audience === 'selected' ? selected.length : availableCount;
     if (audience === 'selected' && !selected.length) { form.querySelector('[data-broadcast-status]').textContent = hindi() ? 'पहले ग्राहक चुनें।' : 'Select at least one customer.'; return; }
-    if (!body || !window.confirm(`${count} ${hindi() ? 'ग्राहकों को यह संदेश भेजें?' : labels().confirm}`)) return;
+    if ((messageMode === 'custom' && !body) || !window.confirm(`${count} ${hindi() ? 'ग्राहकों को यह संदेश भेजें?' : labels().confirm}`)) return;
     const button = form.querySelector('button[type="submit"]'); const state = form.querySelector('[data-broadcast-status]'); button.disabled = true;
     try {
-      const response = await fetch(form.dataset.sendUrl, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf }, body: JSON.stringify({ body, audience, customer_ids: audience === 'selected' ? selected : null, client_message_id: crypto.randomUUID() }) });
+      const response = await fetch(form.dataset.sendUrl, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf }, body: JSON.stringify({ body, message_mode: messageMode, audience, customer_ids: audience === 'selected' ? selected : null, client_message_id: crypto.randomUUID() }) });
       const data = await response.json(); if (!response.ok) throw new Error(data.error || labels().failed);
       state.textContent = `${labels().broadcast} ${data.sent_count}/${data.recipient_count}${data.failed_count ? ` · ${data.failed_count} ${hindi() ? 'विफल' : 'failed'}` : ''}`;
       form.elements.body.value = ''; form.querySelectorAll('input[name="customer_ids"]').forEach((input) => { input.checked = false; }); updateBroadcastPreview();
@@ -162,16 +162,27 @@
   const broadcastForm = document.querySelector('[data-broadcast-form]');
   const updateBroadcastPreview = () => {
     if (!broadcastForm) return;
+    let mode = broadcastForm.elements.message_mode?.value || 'custom';
     const audience = broadcastForm.elements.audience?.value || 'all';
+    if (audience === 'outstanding' && mode !== 'auto') {
+      mode = 'auto';
+      if (broadcastForm.elements.message_mode) broadcastForm.elements.message_mode.value = 'auto';
+    }
+    const messageInput = broadcastForm.querySelector('[data-custom-message]');
+    if (messageInput) { messageInput.disabled = mode === 'auto'; messageInput.required = mode === 'custom'; messageInput.hidden = mode === 'auto'; }
     const rows = Array.from(broadcastForm.querySelectorAll('input[name="customer_ids"]'));
     rows.forEach((input) => { input.closest('label').hidden = audience === 'outstanding' && input.dataset.hasOutstanding !== 'true'; });
     const selected = broadcastForm.querySelectorAll('input[name="customer_ids"]:checked').length;
     const available = rows.filter((input) => !input.closest('label').hidden).length;
     broadcastForm.querySelector('[data-broadcast-count]').textContent = audience === 'selected' ? selected : available;
-    broadcastForm.querySelector('[data-broadcast-preview]').textContent = broadcastForm.elements.body.value.trim();
+    const preview = broadcastForm.querySelector('[data-broadcast-preview]');
+    preview.textContent = mode === 'auto'
+      ? (audience === 'outstanding' ? (hindi() ? 'हर ग्राहक को नाम और वास्तविक बाकी उधार के साथ निजी संदेश जाएगा।' : 'Each customer gets a private reminder with their name and actual outstanding amount.') : (hindi() ? 'ऐप चुने हुए ग्राहकों की भाषा में संदेश तैयार करेगा।' : 'The app will generate a message in each selected customer’s language.'))
+      : broadcastForm.elements.body.value.trim();
   };
   broadcastForm?.addEventListener('input', updateBroadcastPreview);
   broadcastForm?.addEventListener('change', updateBroadcastPreview);
   broadcastForm?.elements.audience?.addEventListener('change', updateBroadcastPreview);
+  broadcastForm?.elements.message_mode?.addEventListener('change', updateBroadcastPreview);
   updateBroadcastPreview();
 })();

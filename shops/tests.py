@@ -319,7 +319,7 @@ class ShopCustomerManagementTests(TestCase):
         self.assertContains(response, bill.bill_number)
         self.assertContains(response, 'Invoices')
         self.assertContains(response, 'Remaining')
-        self.assertContains(response, 'Generate Invoice')
+        self.assertNotContains(response, 'Generate Invoice')
 
     def test_customer_edit_preserves_wallet_and_history_and_validates_duplicate_phone(self):
         self.client.post(reverse('shops:customer_create'), self.customer_data())

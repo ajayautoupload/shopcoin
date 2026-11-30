@@ -337,18 +337,16 @@ def bills(request):
     customers = CustomerProfile.objects.filter(
         connected_shop=shop, is_deleted=False, user__is_active=True,
         user__profile__role='CUSTOMER', user__profile__is_deleted=False,
-    ).select_related('user').annotate(
-        coin_balance=Coalesce('wallet__balance', Value(0)),
-        total_spent=Coalesce(Sum('bills__total_amount', filter=Q(bills__shop=shop, bills__status=Bill.Status.COMPLETED)), Decimal('0.00'), output_field=DecimalField(max_digits=12, decimal_places=2)),
-        total_bills=Count('bills', filter=Q(bills__shop=shop, bills__status=Bill.Status.COMPLETED), distinct=True),
-        total_coins=Coalesce(Sum('bills__coins_earned', filter=Q(bills__shop=shop, bills__status=Bill.Status.COMPLETED)), Value(0)),
-    ).order_by('user__first_name', 'user__last_name')
+    ).select_related('user').order_by('user__first_name', 'user__last_name')
     if query:
         customers = customers.filter(
             Q(user__first_name__icontains=query) | Q(user__last_name__icontains=query) |
             Q(phone__icontains=query) | Q(user__username__icontains=query)
         )
-    return render(request, 'shopkeeper/bills.html', {'shop': shop, 'customers': customers, 'search_query': query})
+    page_obj = Paginator(customers, 30).get_page(request.GET.get('page'))
+    return render(request, 'shopkeeper/bills.html', {
+        'shop': shop, 'customers': page_obj, 'page_obj': page_obj, 'search_query': query,
+    })
 
 
 @shopkeeper_required

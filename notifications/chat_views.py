@@ -383,7 +383,7 @@ def shopkeeper_broadcast(request):
     try:
         broadcast, created = send_broadcast(
             shop, request.user, data.get('body'), data.get('client_message_id'), recipients,
-            audience=data.get('audience', 'all'),
+            audience=data.get('audience', 'all'), message_mode=data.get('message_mode', 'custom'),
         )
     except ValidationError as error:
         return JsonResponse({'error': _validation_error(request, error)}, status=400)
