@@ -354,9 +354,9 @@ class ChatWebsocketTests(TransactionTestCase):
                 data=json.dumps({'body': 'Instant hello', 'client_message_id': str(uuid4())}),
                 content_type='application/json',
             )
-            event = await communicator.receive_json_from(timeout=2)
+            event = await communicator.receive_json_from(timeout=1)
             if event.get('event') != 'message':
-                event = await communicator.receive_json_from(timeout=2)
+                event = await communicator.receive_json_from(timeout=1)
             await communicator.disconnect()
             return response.status_code == 201, event
         ok, event = async_to_sync(exercise)()

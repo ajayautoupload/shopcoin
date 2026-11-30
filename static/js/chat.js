@@ -37,6 +37,8 @@
     let socket;
     let retryDelay = 1000;
     let fallbackTimer;
+    let fallbackActive = false;
+    let pollInFlight = false;
     const renderBill = (bill) => `<div class="chat-bill-card"><span class="chat-bill-mark"><i class="fa-solid fa-receipt" aria-hidden="true"></i></span><strong>${labels().bill}</strong><small>${escapeText(bill.number)} · ${escapeText(bill.shop)}</small><dl><div><dt>${labels().total}</dt><dd>₹${escapeText(bill.total)}</dd></div><div><dt>${labels().paid}</dt><dd>₹${escapeText(bill.paid)}</dd></div><div><dt>${labels().remaining}</dt><dd>₹${escapeText(bill.remaining)}</dd></div></dl><small>${escapeText(bill.date)} · ${escapeText(bill.status)}</small><a class="btn btn-sm btn-outline-brand" href="${escapeText(bill.url)}">${labels().view}</a></div>`;
     const append = (message, alertNew = false) => {
       if (!message || box.querySelector(`[data-message-id="${Number(message.id)}"]`)) return false;
@@ -53,22 +55,36 @@
     };
     const refreshRead = async () => { try { const data = await request(chat.dataset.readUrl, { method: 'POST' }); setUnread(data.unread); } catch (_) {} };
     const poll = async () => {
-      if (document.hidden) return;
+      if (document.hidden || pollInFlight) return;
+      pollInFlight = true;
       try {
         const data = await request(`${chat.dataset.pollUrl}?after=${cursor}`, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
         data.messages.forEach((message) => append(message, true));
         setUnread(data.unread);
-      } catch (_) {}
+      } catch (_) {} finally { pollInFlight = false; }
     };
     const startFallback = () => {
-      if (!fallbackTimer) { poll(); fallbackTimer = window.setInterval(poll, 4500); }
+      if (!fallbackActive) {
+        fallbackActive = true;
+        const fallbackTick = async () => {
+          if (!fallbackActive) return;
+          await poll();
+          if (fallbackActive) fallbackTimer = window.setTimeout(fallbackTick, document.hidden ? 1000 : 700);
+        };
+        fallbackTick();
+      }
       if (connection) connection.textContent = labels().reconnecting;
+    };
+    const stopFallback = () => {
+      fallbackActive = false;
+      window.clearTimeout(fallbackTimer);
+      fallbackTimer = null;
     };
     const connect = () => {
       if (!('WebSocket' in window)) { startFallback(); return; }
       const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/messages/${encodeURIComponent(chat.dataset.conversationId)}/`;
       try { socket = new WebSocket(url); } catch (_) { startFallback(); scheduleReconnect(); return; }
-      socket.onopen = () => { retryDelay = 1000; if (connection) connection.textContent = labels().connected; poll(); clearInterval(fallbackTimer); fallbackTimer = null; };
+      socket.onopen = () => { retryDelay = 1000; if (connection) connection.textContent = labels().connected; stopFallback(); poll(); };
       socket.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
@@ -139,7 +155,7 @@
       try { const data = await request(chat.dataset.billSendUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bill_id: share.dataset.billId, client_message_id: crypto.randomUUID() }) }); append(data.message); share.remove(); }
       catch (error) { status.textContent = error.message || labels().failed; button.disabled = false; }
     });
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) { poll(); if (!socket || socket.readyState > 1) connect(); } });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && (!socket || socket.readyState > 1)) { if (!fallbackActive) poll(); connect(); } });
     connect();
   }
   document.querySelector('[data-broadcast-form]')?.addEventListener('submit', async (event) => {

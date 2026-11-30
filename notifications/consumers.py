@@ -41,17 +41,13 @@ class ChatConversationConsumer(AsyncJsonWebsocketConsumer):
             await self.close(code=4403)
             return
         self.group_name = f'shopcoin_conversation_{self.conversation_id}'
-        self.user_group = f'shopcoin_user_{user.pk}'
         await self.channel_layer.group_add(self.group_name, self.channel_name)
-        await self.channel_layer.group_add(self.user_group, self.channel_name)
         await self.accept()
         await self.send_json({'event': 'connected'})
 
     async def disconnect(self, close_code):
         if getattr(self, 'group_name', None):
             await self.channel_layer.group_discard(self.group_name, self.channel_name)
-        if getattr(self, 'user_group', None):
-            await self.channel_layer.group_discard(self.user_group, self.channel_name)
 
     async def chat_event(self, event):
         if event.get('event') != 'message':
@@ -63,14 +59,6 @@ class ChatConversationConsumer(AsyncJsonWebsocketConsumer):
     async def chat_read(self, event):
         if self.scope['user'].pk in event.get('sender_ids', []):
             await self.send_json({'event': 'read', 'message_ids': event.get('message_ids', [])})
-
-    async def user_event(self, event):
-        payload = {'event': event.get('event', 'unread'), 'unread': await self._unread_count()}
-        if event.get('event') == 'message':
-            message = await self._message_payload(event.get('message_id'))
-            if message and message['conversation_id'] == self.conversation_id:
-                payload.update(message)
-        await self.send_json(payload)
 
     @database_sync_to_async
     def _can_access(self):

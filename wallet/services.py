@@ -76,9 +76,10 @@ def get_customer_coin_summary(customer, shop=None):
         total_shopping=Coalesce(Sum('total_amount'), Decimal('0.00')),
         total_bills=Count('pk'),
         coins_earned=Coalesce(Sum('coins_earned'), 0),
+        qualifying_website_redemption_bills=Count('pk', filter=Q(total_amount__gt=Decimal('1000.00'))),
     )
-    latest_bill = valid_bills.order_by('-issued_at').first()
-    rule = get_coin_rule_for_purchase_amount(shop, latest_bill.total_amount if latest_bill else None)
+    latest_bill_amount = valid_bills.order_by('-issued_at').values_list('total_amount', flat=True).first()
+    rule = get_coin_rule_for_purchase_amount(shop, latest_bill_amount)
     wallet, _ = Wallet.objects.get_or_create(customer=customer)
     source_summary = get_coin_source_summary(wallet)
     purchase = source_summary[CoinLedger.Source.PURCHASE]
@@ -86,7 +87,7 @@ def get_customer_coin_summary(customer, shop=None):
     total_value = (purchase['value'] + website['value']).quantize(Decimal('0.01'))
     coin_value = (total_value / wallet.balance).quantize(Decimal('0.01')) if wallet.balance else Decimal('0.00')
     engagement, _ = WebsiteEngagementStats.objects.get_or_create(customer=customer)
-    qualifying_bill_count = valid_bills.filter(total_amount__gt=Decimal('1000.00')).count()
+    qualifying_bill_count = totals['qualifying_website_redemption_bills']
     website_redeemable = website['value'] >= Decimal('500.00') or qualifying_bill_count >= 3
     website_redemption_reason = (
         'coins_value' if website['value'] >= Decimal('500.00')

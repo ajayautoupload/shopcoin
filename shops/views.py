@@ -2,7 +2,7 @@ from django.contrib import messages
 from django.core.paginator import Paginator
 from datetime import timedelta
 from django.db import IntegrityError, transaction
-from django.db.models import Count, DecimalField, ExpressionWrapper, F, Max, Q, Sum, Value
+from django.db.models import Count, DecimalField, ExpressionWrapper, F, Q, Sum, Value
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods, require_POST
@@ -33,11 +33,13 @@ def dashboard(request):
     ads = ShopAd.objects.filter(shop__owner=request.user).order_by('display_order', 'start_date', '-created_at')[:3]
     today = timezone.localdate()
     today_bills = shop.bills.filter(issued_at__date=today, status=Bill.Status.COMPLETED) if shop else None
-    today_sales = today_bills.aggregate(amount=Coalesce(Sum('total_amount'), Decimal('0.00'), output_field=DecimalField(max_digits=12, decimal_places=2)))['amount'] if shop else Decimal('0.00')
-    coins_issued = today_bills.aggregate(coins=Coalesce(Sum('coins_earned'), Value(0)))['coins'] if shop else 0
+    today_totals = today_bills.aggregate(
+        amount=Coalesce(Sum('total_amount'), Decimal('0.00'), output_field=DecimalField(max_digits=12, decimal_places=2)),
+        coins=Coalesce(Sum('coins_earned'), Value(0)),
+    ) if shop else {'amount': Decimal('0.00'), 'coins': 0}
     return render(request, 'shopkeeper/dashboard.html', {
-        'shop': shop, 'products': products, 'ads': ads, 'today_sales': today_sales,
-        'coins_issued': coins_issued,
+        'shop': shop, 'products': products, 'ads': ads, 'today_sales': today_totals['amount'],
+        'coins_issued': today_totals['coins'],
     })
 
 
@@ -60,26 +62,21 @@ def credit_list(request):
         return render(request, 'shopkeeper/credits.html', {'shop': None, 'credits': Credit.objects.none()})
     query = request.GET.get('q', '').strip()
     status = request.GET.get('status', '')
-    credits = Credit.objects.filter(shop=shop).select_related('customer__user', 'bill').annotate(
-        latest_payment_at=Max('payments__created_at'),
-    )
+    credits = Credit.objects.filter(shop=shop).select_related('customer__user', 'bill')
     if query:
         credits = credits.filter(Q(customer__user__first_name__icontains=query) | Q(customer__user__last_name__icontains=query) | Q(customer__phone__icontains=query) | Q(customer__user__username__icontains=query))
     if status in Credit.Status.values:
         credits = credits.filter(status=status)
-    active_credits = Credit.objects.filter(
-        shop=shop, status__in=(Credit.Status.UNPAID, Credit.Status.PARTIAL),
-        original_amount__gt=F('paid_amount'),
-    )
     remaining = ExpressionWrapper(F('original_amount') - F('paid_amount'), output_field=DecimalField(max_digits=12, decimal_places=2))
-    summary = active_credits.aggregate(
-        outstanding=Coalesce(Sum(remaining), Decimal('0.00'), output_field=DecimalField(max_digits=12, decimal_places=2)),
-        customers=Count('customer_id', distinct=True),
-    )
     today = timezone.localdate()
-    issued = Credit.objects.filter(shop=shop).exclude(status=Credit.Status.CANCELLED)
-    summary['today'] = issued.filter(created_at__date=today).aggregate(value=Coalesce(Sum('original_amount'), Decimal('0.00')))['value']
-    summary['month'] = issued.filter(created_at__year=today.year, created_at__month=today.month).aggregate(value=Coalesce(Sum('original_amount'), Decimal('0.00')))['value']
+    active_credit_filter = Q(status__in=(Credit.Status.UNPAID, Credit.Status.PARTIAL), original_amount__gt=F('paid_amount'))
+    issued_credit_filter = ~Q(status=Credit.Status.CANCELLED)
+    summary = Credit.objects.filter(shop=shop).aggregate(
+        outstanding=Coalesce(Sum(remaining, filter=active_credit_filter), Decimal('0.00'), output_field=DecimalField(max_digits=12, decimal_places=2)),
+        customers=Count('customer_id', filter=active_credit_filter, distinct=True),
+        today=Coalesce(Sum('original_amount', filter=issued_credit_filter & Q(created_at__date=today)), Decimal('0.00'), output_field=DecimalField(max_digits=12, decimal_places=2)),
+        month=Coalesce(Sum('original_amount', filter=issued_credit_filter & Q(created_at__year=today.year, created_at__month=today.month)), Decimal('0.00'), output_field=DecimalField(max_digits=12, decimal_places=2)),
+    )
     credit_groups = {}
     for credit in credits:
         group = credit_groups.setdefault(credit.customer_id, {
@@ -316,7 +313,7 @@ def customers(request):
 @shopkeeper_required
 def sales(request):
     shop = get_current_shopkeeper_shop(request.user)
-    bills = Bill.objects.filter(shop=shop).select_related('customer__user').prefetch_related('items', 'applied_redemptions') if shop else Bill.objects.none()
+    bills = Bill.objects.filter(shop=shop).select_related('customer__user') if shop else Bill.objects.none()
     query = request.GET.get('q', '').strip()[:80]
     if query:
         bills = bills.filter(Q(bill_number__icontains=query) | Q(customer__user__first_name__icontains=query) | Q(customer__user__last_name__icontains=query) | Q(customer__phone__icontains=query))
