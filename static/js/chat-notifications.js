@@ -22,12 +22,12 @@
     if (document.querySelector('[data-chat]')) return;
     try { socket = new WebSocket(wsUrl); } catch (_) { schedule(); return; }
     socket.onmessage = (event) => { try { const data = JSON.parse(event.data); if (data.event === 'unread' || data.unread !== undefined) setUnread(data.unread); } catch (_) {} };
-    socket.onopen = () => { retry = 1000; clearInterval(timer); refresh(); };
-    socket.onclose = () => { timer ||= setInterval(refresh, 4500); schedule(); };
+    socket.onopen = () => { retry = 1000; clearInterval(timer); timer = null; refresh(); };
+    socket.onclose = () => { if (!timer) timer = setInterval(refresh, 15000); schedule(); };
     socket.onerror = () => socket.close();
   };
   function schedule() { setTimeout(() => { if (!document.hidden) connect(); }, retry); retry = Math.min(retry * 2, 30000); }
   document.addEventListener('visibilitychange', () => { if (!document.hidden && (!socket || socket.readyState > 1)) { refresh(); connect(); } });
-  timer = setInterval(refresh, 4500);
   connect();
+  timer = setInterval(refresh, 15000);
 })();

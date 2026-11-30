@@ -1,11 +1,25 @@
+from decimal import Decimal
+from concurrent.futures import ThreadPoolExecutor
 from uuid import UUID, uuid4
 
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import models, transaction
 from django.urls import reverse
 
 from accounts.models import CustomerProfile
 from .models import ChatBroadcast, ChatConversation, ChatMessage, InAppNotification
+
+_PUSH_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix='shopcoin-push')
+
+
+def _deliver_web_push(**kwargs):
+    from django.db import close_old_connections
+    from .push import send_web_push
+    close_old_connections()
+    try:
+        return send_web_push(**kwargs)
+    finally:
+        close_old_connections()
 
 
 def conversation_for(shop, customer):
@@ -77,7 +91,7 @@ def send_bill_message(conversation, sender, bill, client_message_id):
 
 
 @transaction.atomic
-def send_broadcast(shop, sender, body, client_broadcast_id, customer_ids=None):
+def send_broadcast(shop, sender, body, client_broadcast_id, customer_ids=None, audience='all'):
     body = (body or '').strip()
     if sender.pk != shop.owner_id:
         raise ValidationError('Only this shopkeeper can send a broadcast.')
@@ -87,7 +101,24 @@ def send_broadcast(shop, sender, body, client_broadcast_id, customer_ids=None):
         request_id = UUID(str(client_broadcast_id))
     except (ValueError, TypeError, AttributeError):
         raise ValidationError('Invalid broadcast reference.')
+    if audience not in {'all', 'selected', 'outstanding'}:
+        raise ValidationError('Invalid broadcast audience.')
     recipients = connected_customers(shop)
+    outstanding_by_customer = {}
+    if audience == 'outstanding':
+        from transactions.models import Credit
+        open_credits = Credit.objects.filter(
+            shop=shop, status__in=(Credit.Status.UNPAID, Credit.Status.PARTIAL),
+            original_amount__gt=models.F('paid_amount'), customer__connected_shop=shop,
+            customer__is_deleted=False,
+        ).select_related('bill').order_by('customer_id', 'created_at')
+        for credit in open_credits:
+            remaining = credit.remaining_amount
+            entry = outstanding_by_customer.setdefault(credit.customer_id, {'total': Decimal('0.00'), 'bills': []})
+            entry['total'] += remaining
+            bill_label = credit.bill.bill_number if credit.bill_id else (credit.description or 'Udhar')
+            entry['bills'].append(f'{bill_label}: ₹{remaining:.2f}')
+        recipients = recipients.filter(pk__in=outstanding_by_customer)
     if customer_ids is not None:
         recipient_ids = set()
         try:
@@ -97,7 +128,11 @@ def send_broadcast(shop, sender, body, client_broadcast_id, customer_ids=None):
         allowed_ids = set(recipients.filter(pk__in=recipient_ids).values_list('pk', flat=True))
         if allowed_ids != recipient_ids:
             raise ValidationError('One or more selected customers are not connected to this shop.')
+        if audience == 'selected' and not recipient_ids:
+            raise ValidationError('Select at least one customer for a selected-customer message.')
         recipients = recipients.filter(pk__in=recipient_ids)
+    elif audience == 'selected':
+        raise ValidationError('Select at least one customer for a selected-customer message.')
     recipient_list = list(recipients)
     if not recipient_list:
         raise ValidationError('There are no eligible connected customers for this broadcast.')
@@ -112,7 +147,15 @@ def send_broadcast(shop, sender, body, client_broadcast_id, customer_ids=None):
     sent = 0
     for customer in recipient_list:
         conversation = conversation_for(shop, customer)
-        message, _ = send_message(conversation, sender, body, uuid4())
+        customer_body = body
+        if audience == 'outstanding':
+            due = outstanding_by_customer[customer.pk]
+            hindi = getattr(getattr(customer.user, 'profile', None), 'preferred_language', 'en') == 'hi'
+            due_details = '\n'.join(f'• {line}' for line in due['bills'])
+            label = 'आपका बाकी उधार' if hindi else 'Your outstanding Udhar'
+            suffix = f"\n\n{label}: ₹{due['total']:.2f}\n{due_details}"
+            customer_body = body[:max(0, 2000 - len(suffix))] + suffix
+        message, _ = send_message(conversation, sender, customer_body, uuid4())
         message.broadcast = broadcast
         message.save(update_fields=('broadcast',))
         sent += 1
@@ -162,11 +205,16 @@ def _notify_message(message):
     if message.message_type == ChatMessage.MessageType.BILL and message.bill_id:
         snippet = f'Bill {message.bill.bill_number} · ₹{message.bill.total_amount}'
     text = f'{sender_label}: {snippet}'
-    InAppNotification.objects.get_or_create(
+    notification, created = InAppNotification.objects.get_or_create(
         event_key=f'chat-message:{message.pk}',
         defaults={'user': recipient, 'title': title, 'message': text, 'url': url},
     )
+    if created:
+        transaction.on_commit(lambda: _PUSH_EXECUTOR.submit(
+            _deliver_web_push, user_id=recipient.pk, title=title, body=text, url=notification.url,
+            tag=f'shopcoin-chat-{message.pk}',
+        ))
 
 
 def connected_customers(shop):
-    return CustomerProfile.objects.filter(connected_shop=shop, is_deleted=False, user__profile__role='CUSTOMER').select_related('user')
+    return CustomerProfile.objects.filter(connected_shop=shop, is_deleted=False, user__profile__role='CUSTOMER').select_related('user', 'user__profile')

@@ -92,6 +92,9 @@
     document.querySelectorAll('[data-language-choice]').forEach(button => {
       button.setAttribute('aria-pressed', String(button.dataset.languageChoice === language));
     });
+    let soundEnabled = false;
+    try { soundEnabled = localStorage.getItem('shopcoin-chat-sound') === 'on'; } catch (_) {}
+    applyChatSound(soundEnabled);
     translateElement(document.body, language);
   }
 
@@ -106,6 +109,13 @@
     document.documentElement.dataset.theme = theme;
     document.querySelectorAll('[data-theme-choice]').forEach(button => {
       button.setAttribute('aria-pressed', String(button.dataset.themeChoice === theme));
+    });
+  }
+
+  function applyChatSound(enabled) {
+    document.querySelectorAll('[data-chat-sound-toggle]').forEach(button => {
+      button.setAttribute('aria-pressed', String(enabled));
+      button.textContent = enabled ? (document.documentElement.lang === 'hi' ? 'ध्वनि बंद करें' : 'Disable sound') : (document.documentElement.lang === 'hi' ? 'ध्वनि चालू करें' : 'Enable sound');
     });
   }
 
@@ -127,6 +137,26 @@
       localStorage.setItem('shopcoin-theme', themeButton.dataset.themeChoice);
       applyTheme(themeButton.dataset.themeChoice);
     }
+    const soundButton = event.target.closest('[data-chat-sound-toggle]');
+    if (soundButton) {
+      let enabled = false;
+      try { enabled = localStorage.getItem('shopcoin-chat-sound') === 'on'; } catch (_) {}
+      enabled = !enabled;
+      try { localStorage.setItem('shopcoin-chat-sound', enabled ? 'on' : 'off'); } catch (_) {}
+      applyChatSound(enabled);
+      window.dispatchEvent(new CustomEvent('shopcoin-sound-preference', {detail: {enabled}}));
+    }
+  });
+
+  window.addEventListener('shopcoin-sound-preference', event => {
+    const endpoint = document.querySelector('[data-chat-sound-toggle]')?.dataset.pushPreferencesUrl;
+    if (!endpoint) return;
+    const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+    fetch(endpoint, {
+      method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf},
+      body: JSON.stringify({sound_enabled: Boolean(event.detail?.enabled)}),
+    }).catch(() => {});
   });
 
   new MutationObserver(records => {
@@ -137,5 +167,8 @@
   }).observe(document.body, {childList: true, subtree: true, characterData: true});
 
   applyTheme(savedTheme);
+  let soundEnabled = false;
+  try { soundEnabled = localStorage.getItem('shopcoin-chat-sound') === 'on'; } catch (_) {}
+  applyChatSound(soundEnabled);
   loadCatalogue(savedLanguage);
 })();

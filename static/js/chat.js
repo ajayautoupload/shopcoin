@@ -10,14 +10,15 @@
   });
   const chat = document.querySelector('[data-chat]');
   let soundEnabled = false;
+  try { soundEnabled = localStorage.getItem('shopcoin-chat-sound') === 'on'; } catch (_) {}
   let audioContext;
-  const beep = () => {
+  const beep = (incomingFromShop = false) => {
     if (!soundEnabled || document.hidden) return;
     try {
       audioContext ||= new (window.AudioContext || window.webkitAudioContext)();
       if (audioContext.state === 'suspended') audioContext.resume();
       const oscillator = audioContext.createOscillator(); const gain = audioContext.createGain();
-      oscillator.frequency.value = 740; gain.gain.value = 0.035; oscillator.connect(gain); gain.connect(audioContext.destination);
+      oscillator.frequency.value = incomingFromShop ? 880 : 660; gain.gain.value = 0.035; oscillator.connect(gain); gain.connect(audioContext.destination);
       oscillator.start(); oscillator.stop(audioContext.currentTime + 0.12);
     } catch (_) {}
   };
@@ -44,8 +45,9 @@
       bubble.innerHTML = `${message.bill ? renderBill(message.bill) : `<p data-no-translate>${escapeText(message.body)}</p>`}<time>${escapeText(message.created_at)}</time>${message.mine ? `<small class="chat-read-status">${message.read ? labels().read : labels().sent}</small>` : ''}`;
       box.append(bubble); box.scrollTop = box.scrollHeight; cursor = Math.max(cursor, Number(message.id) || 0);
       if (alertNew && !message.mine) {
-        beep();
-        if (!document.hidden && 'Notification' in window && Notification.permission === 'granted') new Notification(labels().sound, { body: message.bill ? `${labels().bill} ${message.bill.number}` : String(message.body || '').slice(0, 180), tag: `shopcoin-chat-${message.id}` });
+        const fromShop = chat.dataset.audience === 'customer';
+        beep(fromShop);
+        if (!document.hidden && 'Notification' in window && Notification.permission === 'granted') new Notification(fromShop ? (hindi() ? `दुकान से संदेश · ${chat.dataset.senderName}` : `Message from ${chat.dataset.senderName}`) : (hindi() ? `ग्राहक का संदेश · ${chat.dataset.senderName}` : `Message from ${chat.dataset.senderName}`), { body: message.bill ? `${labels().bill} ${message.bill.number}` : String(message.body || '').slice(0, 180), tag: `shopcoin-chat-${message.id}`, silent: !soundEnabled });
       }
       return true;
     };
@@ -87,10 +89,50 @@
       catch (error) { status.textContent = error.message || labels().failed; }
       finally { button.disabled = false; form.querySelector('[data-send-spinner]').classList.add('d-none'); }
     });
-    chat.querySelector('[data-enable-alerts]')?.addEventListener('click', async (event) => {
-      if ('Notification' in window && Notification.permission === 'default') await Notification.requestPermission();
-      soundEnabled = true; try { audioContext ||= new (window.AudioContext || window.webkitAudioContext)(); await audioContext.resume(); beep(); } catch (_) {}
-      event.currentTarget.textContent = labels().alerts;
+    const alertButton = chat.querySelector('[data-enable-alerts]');
+    const syncSoundButton = () => { if (alertButton) alertButton.textContent = soundEnabled ? (hindi() ? 'ध्वनि बंद करें' : 'Disable sound') : (hindi() ? 'ध्वनि चालू करें' : 'Enable sound'); };
+    syncSoundButton();
+    window.addEventListener('shopcoin-sound-preference', (event) => {
+      soundEnabled = Boolean(event.detail?.enabled); syncSoundButton();
+      if (soundEnabled) { try { audioContext ||= new (window.AudioContext || window.webkitAudioContext)(); audioContext.resume(); beep(); } catch (_) {} }
+    });
+    const subscribeForPush = async () => {
+      if (!chat.dataset.vapidPublicKey) return false;
+      if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return false;
+      let permission = Notification.permission;
+      if (permission === 'default') permission = await Notification.requestPermission();
+      if (permission !== 'granted') return false;
+      const decodeKey = (value) => {
+        const padded = (value + '='.repeat((4 - value.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/');
+        return Uint8Array.from(atob(padded), (char) => char.charCodeAt(0));
+      };
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.getSubscription() || await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: decodeKey(chat.dataset.vapidPublicKey) });
+      let soundPreference = false;
+      try { soundPreference = localStorage.getItem('shopcoin-chat-sound') === 'on'; } catch (_) {}
+      await request(chat.dataset.pushSubscribeUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...subscription.toJSON(), sound_enabled: soundPreference }) });
+      return true;
+    };
+    alertButton?.addEventListener('click', async (event) => {
+      soundEnabled = !soundEnabled;
+      try { localStorage.setItem('shopcoin-chat-sound', soundEnabled ? 'on' : 'off'); } catch (_) {}
+      window.dispatchEvent(new CustomEvent('shopcoin-sound-preference', {detail: {enabled: soundEnabled}}));
+      if (soundEnabled && 'Notification' in window && Notification.permission === 'default') await Notification.requestPermission();
+      try { audioContext ||= new (window.AudioContext || window.webkitAudioContext)(); await audioContext.resume(); if (soundEnabled) beep(); } catch (_) {}
+      syncSoundButton();
+      if (soundEnabled && chat.dataset.vapidPublicKey) {
+        try { const enabled = await subscribeForPush(); status.textContent = enabled ? (hindi() ? 'फोन नोटिफिकेशन चालू हैं।' : 'Phone notifications are enabled.') : (hindi() ? 'ब्राउज़र ने नोटिफिकेशन की अनुमति नहीं दी।' : 'Browser notification permission was not granted.'); }
+        catch (_) { status.textContent = hindi() ? 'फोन नोटिफिकेशन सेट नहीं हो सके।' : 'Phone notifications could not be enabled.'; }
+      }
+    });
+    chat.querySelector('[data-enable-push]')?.addEventListener('click', async (event) => {
+      event.currentTarget.disabled = true;
+      try {
+        const enabled = await subscribeForPush();
+        status.textContent = enabled ? (hindi() ? 'फोन नोटिफिकेशन चालू हैं।' : 'Phone notifications are enabled.') : (hindi() ? 'ब्राउज़र ने नोटिफिकेशन की अनुमति नहीं दी।' : 'Browser notification permission was not granted.');
+      } catch (_) {
+        status.textContent = hindi() ? 'फोन नोटिफिकेशन सेट नहीं हो सके।' : 'Phone notifications could not be enabled.';
+      } finally { event.currentTarget.disabled = false; }
     });
     chat.querySelector('[data-share-bill-button]')?.addEventListener('click', async (event) => {
       const button = event.currentTarget; const share = chat.querySelector('[data-share-bill]'); button.disabled = true;
@@ -102,12 +144,15 @@
   }
   document.querySelector('[data-broadcast-form]')?.addEventListener('submit', async (event) => {
     event.preventDefault(); const form = event.currentTarget; const body = form.elements.body.value.trim();
+    const audience = form.elements.audience?.value || 'all';
     const selected = Array.from(form.querySelectorAll('input[name="customer_ids"]:checked'), (input) => input.value);
-    const allCount = form.querySelectorAll('input[name="customer_ids"]').length; const count = selected.length || allCount;
+    const availableCount = Array.from(form.querySelectorAll('input[name="customer_ids"]')).filter((input) => input.closest('label')?.hidden !== true).length;
+    const count = audience === 'selected' ? selected.length : availableCount;
+    if (audience === 'selected' && !selected.length) { form.querySelector('[data-broadcast-status]').textContent = hindi() ? 'पहले ग्राहक चुनें।' : 'Select at least one customer.'; return; }
     if (!body || !window.confirm(`${count} ${hindi() ? 'ग्राहकों को यह संदेश भेजें?' : labels().confirm}`)) return;
     const button = form.querySelector('button[type="submit"]'); const state = form.querySelector('[data-broadcast-status]'); button.disabled = true;
     try {
-      const response = await fetch(form.dataset.sendUrl, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf }, body: JSON.stringify({ body, customer_ids: selected.length ? selected : null, client_message_id: crypto.randomUUID() }) });
+      const response = await fetch(form.dataset.sendUrl, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf }, body: JSON.stringify({ body, audience, customer_ids: audience === 'selected' ? selected : null, client_message_id: crypto.randomUUID() }) });
       const data = await response.json(); if (!response.ok) throw new Error(data.error || labels().failed);
       state.textContent = `${labels().broadcast} ${data.sent_count}/${data.recipient_count}${data.failed_count ? ` · ${data.failed_count} ${hindi() ? 'विफल' : 'failed'}` : ''}`;
       form.elements.body.value = ''; form.querySelectorAll('input[name="customer_ids"]').forEach((input) => { input.checked = false; }); updateBroadcastPreview();
@@ -117,10 +162,16 @@
   const broadcastForm = document.querySelector('[data-broadcast-form]');
   const updateBroadcastPreview = () => {
     if (!broadcastForm) return;
+    const audience = broadcastForm.elements.audience?.value || 'all';
+    const rows = Array.from(broadcastForm.querySelectorAll('input[name="customer_ids"]'));
+    rows.forEach((input) => { input.closest('label').hidden = audience === 'outstanding' && input.dataset.hasOutstanding !== 'true'; });
     const selected = broadcastForm.querySelectorAll('input[name="customer_ids"]:checked').length;
-    broadcastForm.querySelector('[data-broadcast-count]').textContent = selected || broadcastForm.querySelectorAll('input[name="customer_ids"]').length;
+    const available = rows.filter((input) => !input.closest('label').hidden).length;
+    broadcastForm.querySelector('[data-broadcast-count]').textContent = audience === 'selected' ? selected : available;
     broadcastForm.querySelector('[data-broadcast-preview]').textContent = broadcastForm.elements.body.value.trim();
   };
   broadcastForm?.addEventListener('input', updateBroadcastPreview);
   broadcastForm?.addEventListener('change', updateBroadcastPreview);
+  broadcastForm?.elements.audience?.addEventListener('change', updateBroadcastPreview);
+  updateBroadcastPreview();
 })();

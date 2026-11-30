@@ -11,7 +11,7 @@
     <div class="manage-ad-list">
       {% for ad in ads %}
         <article class="manage-ad-card">
-          <div class="manage-ad-image banner-preview">{% if ad.image %}<img src="{{ ad.image.url }}" data-fallback="{% static 'images/shop-ad-placeholder.svg' %}" alt="{{ ad.title|default:'Shop promotion banner' }}">{% else %}<img src="{% static 'images/shop-ad-placeholder.svg' %}" alt="">{% endif %}</div>
+          <div class="manage-ad-image banner-preview">{% if ad.image %}<img loading="lazy" decoding="async" src="{{ ad.image.url }}" data-fallback="{% static 'images/shop-ad-placeholder.svg' %}" alt="{{ ad.title|default:'Shop promotion banner' }}">{% else %}<img loading="lazy" decoding="async" src="{% static 'images/shop-ad-placeholder.svg' %}" alt="">{% endif %}</div>
           <div class="manage-ad-info">
             <span class="eyebrow">{{ ad.shop.name }}</span>
             <h2>{% if ad.title %}{{ ad.title }}{% else %}Untitled banner{% endif %}</h2>

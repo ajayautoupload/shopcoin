@@ -118,6 +118,12 @@ class LanguagePreferenceTests(TestCase):
         self.assertGreaterEqual(len(HI), 400)
         self.assertTrue(all(key != value for key, value in HI.items() if key != 'हिन्दी'))
 
+    def test_invoice_credit_and_push_controls_have_hindi_catalogue_entries(self):
+        from core.translations import HI
+        for label in ('Invoices', 'Generate Invoice', 'Customer Details', 'Payment details', 'Customers with outstanding Udhar', 'Sound off', 'Preferences', 'Chat sound', 'Disable sound', 'Enable phone notifications'):
+            self.assertIn(label, HI)
+            self.assertNotEqual(HI[label], label)
+
     def test_mobile_navbar_uses_bottom_navigation_without_hamburger(self):
         response = self.client.get(reverse('core:home'))
         self.assertNotContains(response, 'navbar-toggler')

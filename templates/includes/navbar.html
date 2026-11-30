@@ -65,12 +65,14 @@
       {% endif %}
     {% endif %}
     <details class="site-preferences ms-auto ms-lg-3">
-      <summary aria-label="Language and theme settings"><i class="fa-solid fa-sliders"></i><span class="d-none d-sm-inline">Language &amp; theme</span></summary>
+      <summary aria-label="Language and theme settings"><i class="fa-solid fa-sliders"></i><span class="d-none d-sm-inline">Preferences</span></summary>
       <div class="site-preferences-panel">
         <strong>Language</strong>
         <div class="preference-options"><button type="button" data-language-choice="en">English</button><button type="button" data-language-choice="hi">हिन्दी</button></div>
         <strong>Theme</strong>
         <div class="preference-options"><button type="button" data-theme-choice="light">Light</button><button type="button" data-theme-choice="dark">Dark</button></div>
+        <strong>Chat sound</strong>
+        <div class="preference-options"><button type="button" data-chat-sound-toggle data-push-preferences-url="{% if user.is_authenticated %}{% url 'push_preferences' %}{% endif %}" aria-pressed="false">Enable sound</button></div>
       </div>
     </details>
   </div>

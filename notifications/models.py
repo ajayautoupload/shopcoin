@@ -78,3 +78,20 @@ class ChatBroadcast(models.Model):
 
     def __str__(self):
         return f'Broadcast {self.pk} for {self.shop.name}'
+
+
+class PushSubscription(models.Model):
+    """Browser push endpoint owned by one authenticated ShopCoin account."""
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='shopcoin_push_subscriptions')
+    endpoint = models.URLField(max_length=2048, unique=True)
+    p256dh = models.CharField(max_length=256)
+    auth = models.CharField(max_length=128)
+    sound_enabled = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ('-updated_at', '-pk')
+
+    def __str__(self):
+        return f'Push endpoint for user {self.user_id}'

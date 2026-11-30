@@ -9,13 +9,15 @@
     <p>{{ customer.phone }} · Bill number and date are generated when submitted.</p>
   </header>
 
+  <section class="bill-customer-summary panel-card mt-3" aria-labelledby="bill-customer-title"><h2 id="bill-customer-title" class="h5">Customer Details</h2><div class="bill-customer-summary-body"><span class="bill-customer-avatar" aria-hidden="true">{{ customer.user.first_name|default:customer.phone|slice:':1'|upper }}</span><div><strong data-no-translate>{{ customer.user.get_full_name|default:'Customer' }}</strong><span data-no-translate>{{ customer.phone }}</span><span data-no-translate>{{ customer.user.email|default:'Email not provided' }}</span></div></div></section>
+
   <form method="post" id="bill-form" class="panel-card mt-3 bill-form" data-loading>
     {% csrf_token %}
     {{ form.idempotency_key }}
     {% if not has_active_coin_rule %}<div class="alert alert-warning">Coin earning rule is not configured for this shop. Please configure a Coin Rule before creating the bill.</div>{% endif %}
     {% for error in form.non_field_errors %}<div class="alert alert-danger">{{ error }}</div>{% endfor %}
 
-    <div class="bill-items" id="bill-items">
+    <h2 class="bill-section-title">LINE ITEMS</h2><div class="bill-items" id="bill-items">
       {{ item_formset.management_form }}
       {% for line in item_formset %}
         <article class="bill-line">
@@ -129,6 +131,22 @@
     {% for product in shop.products.all %}"{{ product.pk }}": {{ product.effective_price }},{% endfor %}
   };
 
+  function enhanceQuantityControls(scope) {
+    scope.querySelectorAll('.bill-quantity').forEach((input) => {
+      if (input.closest('.bill-quantity-control')) return;
+      const wrapper = document.createElement('div');
+      wrapper.className = 'bill-quantity-control';
+      const decrease = document.createElement('button');
+      decrease.type = 'button'; decrease.dataset.quantityStep = '-1'; decrease.className = 'bill-quantity-step';
+      decrease.setAttribute('aria-label', document.documentElement.lang === 'hi' ? 'मात्रा घटाएँ' : 'Decrease quantity'); decrease.textContent = '−';
+      const increase = document.createElement('button');
+      increase.type = 'button'; increase.dataset.quantityStep = '1'; increase.className = 'bill-quantity-step';
+      increase.setAttribute('aria-label', document.documentElement.lang === 'hi' ? 'मात्रा बढ़ाएँ' : 'Increase quantity'); increase.textContent = '+';
+      input.parentNode.insertBefore(wrapper, input); wrapper.append(decrease, input, increase);
+    });
+  }
+  enhanceQuantityControls(rows);
+
   function calculateTotals() {
     let subtotal = 0;
     rows.querySelectorAll('.bill-line').forEach((row) => {
@@ -160,17 +178,29 @@
     document.getElementById('original-total').textContent = subtotal.toFixed(2);
     document.getElementById('final-total').textContent = finalAmount.toFixed(2);
     document.getElementById('remaining-total').textContent = remaining.toFixed(2);
-    document.getElementById('payment-status').textContent = remaining === 0 ? 'Paid' : received === 0 ? 'Unpaid' : 'Partially paid';
+    const hindi = document.documentElement.lang === 'hi';
+    document.getElementById('payment-status').textContent = remaining === 0 ? (hindi ? 'भुगतान किया गया' : 'Paid') : received === 0 ? (hindi ? 'अवैतनिक' : 'Unpaid') : (hindi ? 'आंशिक भुगतान' : 'Partially paid');
     document.getElementById('coins-earned').textContent = received >= 1000 ? String(Math.floor(received / 100)) : '0';
   }
 
   document.getElementById('add-line').addEventListener('click', () => {
     rows.insertAdjacentHTML('beforeend', empty.replaceAll('__prefix__', total.value));
+    enhanceQuantityControls(rows.lastElementChild);
     total.value = Number(total.value) + 1;
     calculateTotals();
   });
 
   rows.addEventListener('click', (event) => {
+    const stepButton = event.target.closest('[data-quantity-step]');
+    if (stepButton) {
+      const input = stepButton.parentElement.querySelector('.bill-quantity');
+      const minimum = Number(input.min || 1);
+      const maximum = input.max ? Number(input.max) : Number.MAX_SAFE_INTEGER;
+      const current = Number.parseInt(input.value, 10) || minimum;
+      input.value = Math.max(minimum, Math.min(maximum, current + Number(stepButton.dataset.quantityStep)));
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      return;
+    }
     const removeButton = event.target.closest('.remove-line');
     if (!removeButton) return;
     const row = removeButton.closest('.bill-line');

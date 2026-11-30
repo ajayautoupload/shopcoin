@@ -119,6 +119,10 @@ INSTALLED_APPS = [
 # WebSocket traffic uses Redis in production. The in-memory layer is only a
 # development fallback and is not shared across processes/instances.
 REDIS_URL = os.environ.get('REDIS_URL', '').strip()
+WEBPUSH_VAPID_PUBLIC_KEY = os.environ.get('WEBPUSH_VAPID_PUBLIC_KEY', '').strip()
+WEBPUSH_VAPID_PRIVATE_KEY = os.environ.get('WEBPUSH_VAPID_PRIVATE_KEY', '').strip()
+WEBPUSH_VAPID_SUBJECT = os.environ.get('WEBPUSH_VAPID_SUBJECT', '').strip()
+WEBPUSH_ENABLED = bool(WEBPUSH_VAPID_PUBLIC_KEY and WEBPUSH_VAPID_PRIVATE_KEY and WEBPUSH_VAPID_SUBJECT)
 ASGI_APPLICATION = 'config.asgi.application'
 IS_PRODUCTION = not DEBUG or bool(render_hostname) or os.environ.get('RENDER', '').strip().lower() == 'true'
 if IS_PRODUCTION and not REDIS_URL:
@@ -195,6 +199,7 @@ TEMPLATES = [
                 'django.template.context_processors.request',
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
+                'core.context_processors.web_push_config',
             ],
         },
     },

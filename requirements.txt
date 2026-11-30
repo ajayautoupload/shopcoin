@@ -8,3 +8,4 @@ psycopg2-binary>=2.9.9,<3
 requests>=2.32.0,<3.0
 channels[daphne]>=4.2,<5
 channels-redis>=4.2,<5
+pywebpush>=2.0,<3

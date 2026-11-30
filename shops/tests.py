@@ -302,6 +302,24 @@ class ShopCustomerManagementTests(TestCase):
         self.assertEqual(report['customer_counts']['returning'], 1)
         self.assertEqual(sum(report['chart_data']['daily']['sales']), 1500.0)
         self.assertContains(response, 'Chart type')
+        self.assertNotContains(response, 'Customer messages')
+
+    def test_invoice_list_searches_by_bill_number_and_shows_mobile_card_fields(self):
+        self.client.post(reverse('shops:customer_create'), self.customer_data())
+        customer = CustomerProfile.objects.get(phone='9876501234')
+        bill = Bill.objects.create(
+            shop=self.shop, customer=customer, created_by=self.owner,
+            subtotal='1250.00', discount='50.00', total_amount='1200.00',
+            paid_amount='700.00', payment_status=Bill.PaymentStatus.PARTIAL,
+        )
+        self.client.force_login(self.owner)
+        response = self.client.get(reverse('shops:sales'), {'q': bill.bill_number})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['page_obj'].paginator.count, 1)
+        self.assertContains(response, bill.bill_number)
+        self.assertContains(response, 'Invoices')
+        self.assertContains(response, 'Remaining')
+        self.assertContains(response, 'Generate Invoice')
 
     def test_customer_edit_preserves_wallet_and_history_and_validates_duplicate_phone(self):
         self.client.post(reverse('shops:customer_create'), self.customer_data())

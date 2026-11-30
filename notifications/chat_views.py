@@ -3,7 +3,7 @@ import json
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Count, OuterRef, Q, Subquery
+from django.db.models import Count, F, OuterRef, Q, Subquery
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
@@ -83,6 +83,17 @@ def _annotate_customer_conversations(queryset, user):
         last_message_body=Subquery(latest.values('body')[:1]),
         last_message_type=Subquery(latest.values('message_type')[:1]),
     )
+
+
+def _outstanding_customer_ids(shop):
+    if not shop:
+        return set()
+    from transactions.models import Credit
+    return set(Credit.objects.filter(
+        shop=shop, status__in=(Credit.Status.UNPAID, Credit.Status.PARTIAL),
+        original_amount__gt=F('paid_amount'), customer__connected_shop=shop,
+        customer__is_deleted=False,
+    ).values_list('customer_id', flat=True).distinct())
 
 
 def _serialize_messages(queryset, user):
@@ -168,6 +179,7 @@ def customer_messages(request):
 def shopkeeper_messages(request):
     shop = get_current_shopkeeper_shop(request.user)
     customers = connected_customers(shop) if shop else CustomerProfile.objects.none()
+    outstanding_customer_ids = _outstanding_customer_ids(shop)
     query = request.GET.get('q', '').strip()[:80]
     if query:
         customers = customers.filter(Q(user__first_name__icontains=query) | Q(user__last_name__icontains=query) | Q(phone__icontains=query))
@@ -176,6 +188,7 @@ def shopkeeper_messages(request):
         'contacts': _contact_rows(customers, shop, request.user) if shop else [],
         'conversation': None, 'initial_messages': [],
         'broadcasts': ChatBroadcast.objects.filter(shop=shop)[:20] if shop else [],
+        'outstanding_customer_ids': outstanding_customer_ids,
     })
 
 
@@ -209,6 +222,7 @@ def shopkeeper_chat(request, customer_id):
         'bill_send_url': reverse('messaging:shopkeeper_bill_send', args=(customer_id,)),
         'share_bill': share_bill, 'ws_conversation_id': conversation.pk,
         'broadcasts': ChatBroadcast.objects.filter(shop=shop)[:20],
+        'outstanding_customer_ids': _outstanding_customer_ids(shop),
     })
 
 
@@ -369,6 +383,7 @@ def shopkeeper_broadcast(request):
     try:
         broadcast, created = send_broadcast(
             shop, request.user, data.get('body'), data.get('client_message_id'), recipients,
+            audience=data.get('audience', 'all'),
         )
     except ValidationError as error:
         return JsonResponse({'error': _validation_error(request, error)}, status=400)

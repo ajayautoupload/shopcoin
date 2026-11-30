@@ -74,6 +74,10 @@ venv\Scripts\python.exe manage.py makemigrations --check --dry-run
 venv\Scripts\python.exe manage.py test
 ```
 
+## Chat push notifications
+
+Web Push can notify a signed-in customer or shopkeeper when the website is closed, where the browser and device support it. Install the updated `requirements.txt`, then set `WEBPUSH_VAPID_PUBLIC_KEY`, `WEBPUSH_VAPID_PRIVATE_KEY`, and a real `WEBPUSH_VAPID_SUBJECT` (`mailto:` contact) in the local `.env` or Render environment. Keep the private key secret. The chat's sound/alert control asks the browser for permission and saves the current device subscription. Without VAPID keys, chat and in-app notifications still work, but background phone push is skipped without failing the request. Browser/OS settings control notification sound when the site is closed; the custom tone is only available while the chat page is open.
+
 ## Fictional demo data
 
 In local development (`DJANGO_DEBUG=true`), create the fictional demo store, products, ad/offer, demo shopkeeper, and connected demo customers with:

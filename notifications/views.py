@@ -4,9 +4,79 @@ import hmac
 import json
 
 from django.conf import settings
-from django.http import HttpResponse, HttpResponseBadRequest
+from django.contrib.auth.decorators import login_required
+from django.db import IntegrityError, transaction
+from django.http import HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_http_methods
+from django.views.decorators.http import require_http_methods, require_POST
+
+from .models import PushSubscription
+
+
+@login_required
+@require_POST
+def push_subscribe(request):
+    if not settings.WEBPUSH_ENABLED:
+        return JsonResponse({'error': 'Web Push is not configured.'}, status=503)
+    try:
+        payload = json.loads(request.body or '{}')
+        endpoint = str(payload['endpoint']).strip()
+        keys = payload['keys']
+        p256dh, auth = str(keys['p256dh']).strip(), str(keys['auth']).strip()
+        sound_enabled = payload.get('sound_enabled', True)
+    except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
+        return JsonResponse({'error': 'Invalid push subscription.'}, status=400)
+    if not endpoint.startswith('https://') or len(endpoint) > 2048 or not p256dh or not auth or len(p256dh) > 256 or len(auth) > 128:
+        return JsonResponse({'error': 'Invalid push subscription.'}, status=400)
+    with transaction.atomic():
+        subscription = PushSubscription.objects.select_for_update().filter(endpoint=endpoint).first()
+        if subscription and subscription.user_id != request.user.pk:
+            return JsonResponse({'error': 'This push endpoint belongs to another account.'}, status=409)
+        if subscription:
+            subscription.p256dh, subscription.auth = p256dh, auth
+            if isinstance(sound_enabled, bool):
+                subscription.sound_enabled = sound_enabled
+            subscription.save(update_fields=('p256dh', 'auth', 'sound_enabled', 'updated_at'))
+        else:
+            try:
+                with transaction.atomic():
+                    subscription = PushSubscription.objects.create(
+                        user=request.user, endpoint=endpoint, p256dh=p256dh, auth=auth,
+                        sound_enabled=sound_enabled if isinstance(sound_enabled, bool) else True,
+                    )
+            except IntegrityError:
+                subscription = PushSubscription.objects.filter(endpoint=endpoint, user=request.user).first()
+                if not subscription:
+                    return JsonResponse({'error': 'Could not save this push subscription.'}, status=409)
+                subscription.p256dh, subscription.auth = p256dh, auth
+                if isinstance(sound_enabled, bool):
+                    subscription.sound_enabled = sound_enabled
+                subscription.save(update_fields=('p256dh', 'auth', 'sound_enabled', 'updated_at'))
+    return JsonResponse({'ok': True})
+
+
+@login_required
+@require_POST
+def push_unsubscribe(request):
+    try:
+        endpoint = json.loads(request.body or '{}').get('endpoint', '')
+    except (json.JSONDecodeError, AttributeError):
+        return JsonResponse({'error': 'Invalid push endpoint.'}, status=400)
+    PushSubscription.objects.filter(user=request.user, endpoint=endpoint).delete()
+    return JsonResponse({'ok': True})
+
+
+@login_required
+@require_POST
+def push_preferences(request):
+    try:
+        sound_enabled = json.loads(request.body or '{}').get('sound_enabled')
+    except (json.JSONDecodeError, AttributeError):
+        return JsonResponse({'error': 'Invalid notification preference.'}, status=400)
+    if not isinstance(sound_enabled, bool):
+        return JsonResponse({'error': 'Invalid notification preference.'}, status=400)
+    PushSubscription.objects.filter(user=request.user).update(sound_enabled=sound_enabled)
+    return JsonResponse({'ok': True})
 
 
 @require_http_methods(["GET", "POST"])

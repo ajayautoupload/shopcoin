@@ -4,14 +4,15 @@ import unittest
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
-from django.test import Client, TestCase, TransactionTestCase
+from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 
 from accounts.models import CustomerProfile, ShopkeeperProfile, UserProfile
 from shops.models import Shop
 from transactions.models import Bill
+from transactions.models import Credit
 from .chat_services import conversation_for
-from .models import ChatBroadcast, ChatConversation, ChatMessage, InAppNotification
+from .models import ChatBroadcast, ChatConversation, ChatMessage, InAppNotification, PushSubscription
 
 User = get_user_model()
 
@@ -71,7 +72,7 @@ class ShopChatTests(TestCase):
     def test_customer_and_shopkeeper_chat_pages_render(self):
         customer_response = self.client.get(reverse('messaging:customer_messages'))
         self.assertContains(customer_response, 'Mango Market')
-        self.assertContains(customer_response, 'Shop messages')
+        self.assertNotContains(customer_response, 'Private conversations with your shops')
         self.client.force_login(self.owner)
         self.customer.customer_profile.privacy_show_name = True
         self.customer.customer_profile.save(update_fields=('privacy_show_name',))
@@ -123,6 +124,37 @@ class ShopChatTests(TestCase):
         response = self._post(client, reverse('messaging:customer_send'))
         self.assertEqual(response.status_code, 403)
 
+    @override_settings(WEBPUSH_VAPID_PUBLIC_KEY='public-test-key', WEBPUSH_ENABLED=True)
+    def test_authenticated_user_can_register_and_remove_owned_push_subscription(self):
+        payload = {
+            'endpoint': 'https://push.example.test/subscription/abc',
+            'keys': {'p256dh': 'test-public-key', 'auth': 'test-auth-key'},
+            'sound_enabled': False,
+        }
+        self.client.force_login(self.customer)
+        subscribe = reverse('push_subscribe')
+        response = self._post(self.client, subscribe, body='', **payload)
+        self.assertEqual(response.status_code, 200)
+        subscription = PushSubscription.objects.get()
+        self.assertEqual(subscription.user, self.customer)
+        self.assertFalse(subscription.sound_enabled)
+        preferences = self._post(self.client, reverse('push_preferences'), body='', sound_enabled=True)
+        self.assertEqual(preferences.status_code, 200)
+        subscription.refresh_from_db()
+        self.assertTrue(subscription.sound_enabled)
+        removed = self._post(self.client, reverse('push_unsubscribe'), body='', endpoint=payload['endpoint'])
+        self.assertEqual(removed.status_code, 200)
+        self.assertFalse(PushSubscription.objects.exists())
+
+    @override_settings(WEBPUSH_VAPID_PUBLIC_KEY='public-test-key', WEBPUSH_ENABLED=True)
+    def test_push_endpoint_cannot_be_claimed_by_another_user(self):
+        endpoint = 'https://push.example.test/subscription/private'
+        PushSubscription.objects.create(user=self.customer, endpoint=endpoint, p256dh='key', auth='auth')
+        self.client.force_login(self.owner)
+        response = self._post(self.client, reverse('push_subscribe'), body='', endpoint=endpoint, keys={'p256dh': 'x', 'auth': 'y'})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(PushSubscription.objects.get().user, self.customer)
+
     def test_shopkeeper_can_reply_and_customer_notification_uses_saved_language(self):
         self.customer.profile.preferred_language = 'hi'
         self.customer.profile.save(update_fields=('preferred_language',))
@@ -141,6 +173,30 @@ class ShopChatTests(TestCase):
         self.assertEqual(ChatMessage.objects.count(), 1)
         self.assertEqual(ChatMessage.objects.get().recipient, self.customer)
         self.assertEqual(InAppNotification.objects.filter(user=self.customer).count(), 1)
+
+    def test_outstanding_udhar_broadcast_is_private_and_customer_specific(self):
+        second = self.make_customer('second-due', 'Second', 'Customer', '9876543213')
+        second.customer_profile.connected_shop = self.shop
+        second.customer_profile.save(update_fields=('connected_shop',))
+        first_bill = Bill.objects.create(
+            shop=self.shop, customer=self.customer.customer_profile, created_by=self.owner,
+            subtotal='800.00', discount='0.00', total_amount='800.00', paid_amount='300.00',
+            payment_status=Bill.PaymentStatus.PARTIAL,
+        )
+        Credit.objects.create(shop=self.shop, customer=self.customer.customer_profile, bill=first_bill,
+                              created_by=self.owner, original_amount='500.00', paid_amount='100.00')
+        Credit.objects.create(shop=self.shop, customer=second.customer_profile, created_by=self.owner,
+                              original_amount='200.00', paid_amount='0.00', description='Other customer debt')
+        self.client.force_login(self.owner)
+        response = self._post(self.client, reverse('messaging:shopkeeper_broadcast'), body='Please review your balance', audience='outstanding')
+        self.assertEqual(response.status_code, 201)
+        first_message = ChatMessage.objects.get(recipient=self.customer)
+        second_message = ChatMessage.objects.get(recipient=second)
+        self.assertIn('₹400.00', first_message.body)
+        self.assertIn(first_bill.bill_number, first_message.body)
+        self.assertNotIn('₹200.00', first_message.body)
+        self.assertIn('₹200.00', second_message.body)
+        self.assertNotIn(first_bill.bill_number, second_message.body)
 
     def test_disabled_customer_notification_preference_is_respected(self):
         profile = self.customer.customer_profile
@@ -221,11 +277,13 @@ class ShopChatTests(TestCase):
         self.customer.profile.preferred_language = 'hi'
         self.customer.profile.save(update_fields=('preferred_language',))
         hindi = self.client.get(reverse('messaging:customer_messages'))
-        self.assertContains(hindi, 'दुकान के संदेश')
+        self.assertContains(hindi, 'संदेश')
+        self.assertNotContains(hindi, 'अपने दुकानदार से निजी बातचीत')
         self.customer.profile.preferred_language = 'en'
         self.customer.profile.save(update_fields=('preferred_language',))
         english = self.client.get(reverse('messaging:customer_messages'))
-        self.assertContains(english, 'Shop messages')
+        self.assertContains(english, 'Messages')
+        self.assertNotContains(english, 'Private conversations with your shops')
 
 
 @unittest.skipIf(os.name == 'nt', 'Django Channels WebsocketCommunicator hangs on this Windows asyncio socket-pair implementation; run these transport tests on Linux.')

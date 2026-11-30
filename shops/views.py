@@ -1,4 +1,5 @@
 from django.contrib import messages
+from django.core.paginator import Paginator
 from datetime import timedelta
 from django.db import IntegrityError, transaction
 from django.db.models import Count, DecimalField, ExpressionWrapper, F, Max, Q, Sum, Value
@@ -61,7 +62,7 @@ def credit_list(request):
     status = request.GET.get('status', '')
     credits = Credit.objects.filter(shop=shop).select_related('customer__user', 'bill').annotate(
         latest_payment_at=Max('payments__created_at'),
-    ).prefetch_related('payments')
+    )
     if query:
         credits = credits.filter(Q(customer__user__first_name__icontains=query) | Q(customer__user__last_name__icontains=query) | Q(customer__phone__icontains=query) | Q(customer__user__username__icontains=query))
     if status in Credit.Status.values:
@@ -79,7 +80,18 @@ def credit_list(request):
     issued = Credit.objects.filter(shop=shop).exclude(status=Credit.Status.CANCELLED)
     summary['today'] = issued.filter(created_at__date=today).aggregate(value=Coalesce(Sum('original_amount'), Decimal('0.00')))['value']
     summary['month'] = issued.filter(created_at__year=today.year, created_at__month=today.month).aggregate(value=Coalesce(Sum('original_amount'), Decimal('0.00')))['value']
-    return render(request, 'shopkeeper/credits.html', {'shop': shop, 'credits': credits, 'summary': summary, 'search_query': query, 'selected_status': status, 'statuses': Credit.Status.choices})
+    credit_groups = {}
+    for credit in credits:
+        group = credit_groups.setdefault(credit.customer_id, {
+            'customer': credit.customer, 'remaining': Decimal('0.00'), 'credits': [],
+        })
+        group['remaining'] += credit.remaining_amount
+        group['credits'].append(credit)
+    return render(request, 'shopkeeper/credits.html', {
+        'shop': shop, 'credits': credits, 'credit_groups': list(credit_groups.values()),
+        'summary': summary, 'search_query': query, 'selected_status': status,
+        'statuses': Credit.Status.choices,
+    })
 
 
 @shopkeeper_required
@@ -305,10 +317,14 @@ def customers(request):
 def sales(request):
     shop = get_current_shopkeeper_shop(request.user)
     bills = Bill.objects.filter(shop=shop).select_related('customer__user').prefetch_related('items', 'applied_redemptions') if shop else Bill.objects.none()
+    query = request.GET.get('q', '').strip()[:80]
+    if query:
+        bills = bills.filter(Q(bill_number__icontains=query) | Q(customer__user__first_name__icontains=query) | Q(customer__user__last_name__icontains=query) | Q(customer__phone__icontains=query))
     payment_status = request.GET.get('status', '')
     if payment_status in Bill.PaymentStatus.values:
         bills = bills.filter(payment_status=payment_status)
-    return render(request, 'shopkeeper/sales.html', {'shop': shop, 'bills': bills, 'selected_status': payment_status, 'payment_statuses': Bill.PaymentStatus.choices})
+    page_obj = Paginator(bills, 25).get_page(request.GET.get('page'))
+    return render(request, 'shopkeeper/sales.html', {'shop': shop, 'bills': page_obj, 'page_obj': page_obj, 'query': query, 'selected_status': payment_status, 'payment_statuses': Bill.PaymentStatus.choices})
 
 
 @shopkeeper_required
