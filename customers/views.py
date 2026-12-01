@@ -132,7 +132,16 @@ def placeholder(request, title):
 
 
 def public_placeholder(request, title):
-    return render(request, 'shared/placeholder.html', {'title': title})
+    page_key = {
+        'About Shop Coin': 'about', 'Terms & Conditions': 'terms',
+        'Privacy Policy': 'privacy', 'Help & Support': 'help',
+    }.get(title, 'about')
+    return render(request, 'customer/information.html', {'title': title, 'page_key': page_key})
+
+
+@customer_required
+def developer_details(request):
+    return render(request, 'customer/developer_details.html')
 
 
 @customer_required

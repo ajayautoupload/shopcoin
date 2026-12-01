@@ -24,6 +24,7 @@
   <link href="{% static 'css/shopkeeper-updates.css' %}" rel="stylesheet">
 </head>
 <body>
+  <div class="sc-navigation-loader" data-navigation-loader role="progressbar" aria-label="Loading page" aria-valuetext="Loading" aria-hidden="true"></div>
   {% include 'includes/navbar.html' %}
   {% if request.resolver_match.url_name != 'home' %}{% include 'includes/messages.html' %}{% endif %}
   <main class="main-content">{% block content %}{% endblock %}</main>
@@ -31,6 +32,7 @@
   {% include 'includes/bottom_nav.html' %}
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
   <script src="{% static 'js/app.js' %}"></script>
+  <script src="{% static 'js/navigation-loader.js' %}" defer></script>
   <script src="{% static 'js/pwa-install.js' %}" defer></script>
   <script src="{% static 'js/site-preferences.js' %}" defer></script>
   <script src="{% static 'js/form-placeholders.js' %}" defer></script>

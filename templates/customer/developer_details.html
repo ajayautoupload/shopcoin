@@ -1,0 +1,10 @@
+{% extends 'base.html' %}
+{% block title %}Developer Details · Shop Coin{% endblock %}
+{% block content %}
+<div class="container app-shell py-4"><article class="panel-card customer-information-page">
+  <a class="back-link" href="{% url 'customers:profile' %}"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Profile</a>
+  <span class="eyebrow d-block mt-4">Application information</span><h1 class="h3 mt-2">Developer Details</h1>
+  <dl class="profile-trust-list"><div><dt>Application</dt><dd>ShopCoin</dd></div><div><dt>Framework</dt><dd>Django</dd></div><div><dt>Published version</dt><dd>No published version is configured</dd></div><div><dt>Developer or support contact</dt><dd>No official contact is configured</dd></div></dl>
+  <p class="text-muted mt-3 mb-0">This page only shows application details available in this deployment. It does not imply an external certification or support service.</p>
+</article></div>
+{% endblock %}

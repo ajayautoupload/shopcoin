@@ -356,6 +356,34 @@ html[data-theme="dark"] .customer-sticky-search { background: rgba(25, 37, 31, .
 .shop-profile-logo { display: block; width: 88px; height: 88px; object-fit: cover; border: 1px solid var(--line); border-radius: 16px; }
 .profile-benefit-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: .5rem 1.5rem; margin-bottom: 0; }
 @media (max-width: 575.98px) { .profile-trust-list > div { grid-template-columns: 1fr; gap: .15rem; } }
+
+.shopkeeper-profile-mobile-top, .shopkeeper-profile-mobile-menu { display: none; }
+.customer-profile-head-actions { display: flex; align-items: center; gap: .55rem; margin-left: auto; }
+.profile-head-icon { display: inline-grid; place-items: center; width: 44px; height: 44px; flex: 0 0 44px; border: 1px solid var(--line); border-radius: 50%; color: var(--brand); text-decoration: none; }
+.profile-head-icon:hover, .profile-head-icon:focus-visible { background: var(--soft); }
+.sc-navigation-loader { position: fixed; z-index: 2000; inset: 0 0 auto; height: 3px; overflow: hidden; opacity: 0; pointer-events: none; transition: opacity .12s ease; }
+.sc-navigation-loader.is-visible { opacity: 1; }
+.sc-navigation-loader::after { content: ""; display: block; width: 38%; height: 100%; border-radius: 999px; background: var(--brand, #136c55); box-shadow: 0 0 10px rgba(19,108,85,.35); transform: translateX(-110%); }
+.sc-navigation-loader.is-visible::after { animation: sc-page-loading 1s ease-in-out infinite; }
+@keyframes sc-page-loading { to { transform: translateX(300%); } }
+@media (max-width: 767.98px) {
+  .shopkeeper-profile-mobile-top { display: block; margin: -1rem calc(var(--bs-gutter-x, 1.5rem) * -.5) 0; padding: .85rem 1rem; border-bottom: 1px solid var(--line); background: var(--surface, #fff); }
+  .shopkeeper-profile-mobile-identity { display: flex; align-items: center; gap: .75rem; min-width: 0; }
+  .shopkeeper-profile-mobile-avatar { display: grid; place-items: center; width: 56px; height: 56px; flex: 0 0 56px; overflow: hidden; border-radius: 16px; background: var(--soft); color: var(--brand); font-size: 1.25rem; }
+  .shopkeeper-profile-mobile-avatar img { width: 100%; height: 100%; object-fit: cover; }
+  .shopkeeper-profile-mobile-identity > div { display: grid; flex: 1 1 auto; min-width: 0; }
+  .shopkeeper-profile-mobile-identity strong, .shopkeeper-profile-mobile-identity span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .shopkeeper-profile-mobile-identity strong { color: var(--brand); }
+  .shopkeeper-profile-mobile-identity > div > span { color: var(--muted); font-size: .85rem; }
+  .shopkeeper-profile-mobile-menu { display: block; margin: 0 calc(var(--bs-gutter-x, 1.5rem) * -.5); padding: 0 1rem; border-bottom: 1px solid var(--line); background: var(--surface, #fff); }
+  .shopkeeper-profile-mobile-menu .settings-row { min-height: 64px; font-size: 1rem; }
+  .shopkeeper-profile-page > .page-heading { display: none; }
+  .customer-profile-heading { display: none; }
+  .customer-profile-head-actions .profile-head-icon { width: 52px; height: 52px; flex-basis: 52px; }
+  .customer-profile-head-actions > .btn { display: none; }
+}
+@media (min-width: 768px) { .customer-profile-head-actions > .profile-head-icon { display: none; } }
+@media (prefers-reduced-motion: reduce) { .sc-navigation-loader, .sc-navigation-loader::after { animation: none !important; transition: none; } }
 @media (max-width: 380px) { .credit-facts { grid-template-columns: 1fr; } }
 
 .bill-payment-field .form-control { width: 100%; min-height: 50px; font-size: 1.05rem; }

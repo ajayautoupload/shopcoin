@@ -1,0 +1,27 @@
+{% extends 'base.html' %}
+{% block title %}{{ title }} · Shop Coin{% endblock %}
+{% block content %}
+<div class="container app-shell py-4">
+  <article class="panel-card customer-information-page">
+    <a class="back-link" href="{% url 'customers:profile' %}"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Profile</a>
+    <span class="eyebrow d-block mt-4">Shop Coin</span><h1 class="h3 mt-2">{{ title }}</h1>
+    {% if page_key == 'about' %}
+      <p>ShopCoin helps local shops manage customer relationships, digital bills, recorded payments and Udhar, shop coin rules, and customer messages. Customers can review their wallet, shopping history, connected shop, and notifications.</p>
+      <p class="mb-0">Coin earning and redemption depend on the connected shop’s configured rules and the transaction records shown in your account.</p>
+    {% elif page_key == 'terms' %}
+      <div class="alert alert-warning">Draft for review · This page is not a finalized legal agreement.</div>
+      <h2 class="h5">Using ShopCoin</h2><p>Use your account for your own shopping activity and keep your sign-in details private. Bills, payments, Udhar, and coin balances are recorded in the app and may be subject to correction where the app allows it.</p>
+      <h2 class="h5">Shop rules and coins</h2><p>Coin eligibility, value, and redemption depend on the active rules and saved wallet records of your connected shop. Coins are rewards, not cash, unless a specific shop rule states otherwise.</p>
+      <p class="mb-0">Service terms, dispute handling, eligibility limits, and governing details require owner review before this draft is published as final terms.</p>
+    {% elif page_key == 'privacy' %}
+      <div class="alert alert-warning">Draft for review · Retention periods and formal data-request details have not been configured here.</div>
+      <h2 class="h5">Information used in the app</h2><p>ShopCoin stores account and profile information, connected shop details, bills and payment records, wallet activity, notifications, and messages needed to provide the features shown in your account.</p>
+      <h2 class="h5">Your choices</h2><p>You can update profile information, notification preferences, and privacy settings from your profile. Account deactivation is available in Account deletion; related business and financial records may remain where needed for transaction history.</p>
+      <p class="mb-0">Data retention periods, subprocessors, and formal access or deletion request procedures need review before this draft is treated as the final privacy policy.</p>
+    {% else %}
+      <h2 class="h5">Using your account</h2><ul><li>Update your contact and address details from Edit profile.</li><li>Review purchases and bill details in Shopping History.</li><li>Check coin balances and saved activity in Wallet.</li><li>Manage notification and privacy preferences from Profile.</li><li>For a bill, payment, or Udhar question, contact the shop shown on that record using the in-app shop chat when available.</li></ul>
+      <div class="alert alert-info mb-0">No official ShopCoin support email or phone is configured. Do not rely on unofficial contact details.</div>
+    {% endif %}
+  </article>
+</div>
+{% endblock %}

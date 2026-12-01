@@ -79,6 +79,8 @@ class ShopFlowTests(TestCase):
         response = self.client.get(reverse('shops:profile'))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Policies')
+        self.assertContains(response, 'shopkeeper-profile-mobile-menu')
+        self.assertContains(response, 'Developer details')
         self.assertContains(response, 'Security')
         self.assertContains(response, 'Trust and business information')
         data = {

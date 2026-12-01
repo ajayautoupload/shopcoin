@@ -129,6 +129,33 @@ class CustomerShopExperienceTests(TestCase):
         for name in ('customers:dashboard', 'customers:wallet', 'customers:shop'):
             self.assertEqual(self.client.get(reverse(name)).status_code, 200)
 
+    def test_customer_dashboard_hides_header_messages_button_but_keeps_navigation_chat(self):
+        connect_customer_to_shop(self.profile, self.shop)
+        response = self.client.get(reverse('customers:dashboard'))
+        html = response.content.decode()
+        welcome = html.split('<header class="customer-welcome">', 1)[1].split('</header>', 1)[0]
+        self.assertNotIn('Messages', welcome)
+        self.assertContains(response, '>Chat</span>')
+        self.assertContains(response, 'data-navigation-loader')
+
+    def test_customer_profile_links_and_developer_details_are_available(self):
+        response = self.client.get(reverse('customers:profile'))
+        self.assertContains(response, 'Notification settings')
+        self.assertContains(response, 'Privacy settings')
+        self.assertContains(response, 'Delete Account')
+        self.assertContains(response, 'Developer Details')
+        developer = self.client.get(reverse('customers:developer_details'))
+        self.assertEqual(developer.status_code, 200)
+        self.assertContains(developer, 'No published version is configured')
+
+    def test_customer_information_pages_have_content_not_generic_placeholder(self):
+        for route in ('customers:about', 'customers:terms', 'customers:privacy_policy', 'customers:help'):
+            response = self.client.get(reverse(route))
+            self.assertEqual(response.status_code, 200)
+            self.assertNotContains(response, 'coming in a future phase')
+        self.assertContains(self.client.get(reverse('customers:terms')), 'Draft for review')
+        self.assertContains(self.client.get(reverse('customers:privacy_policy')), 'Draft for review')
+
     def test_customer_credit_page_summarizes_all_owned_shop_records_and_history(self):
         credit = Credit.objects.create(shop=self.shop, customer=self.profile, original_amount='500.00', paid_amount='125.00', description='School clothes')
         other_shop_credit = Credit.objects.create(shop=self.other_shop, customer=self.profile, original_amount='250.00', paid_amount='0.00')

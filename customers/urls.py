@@ -31,6 +31,7 @@ urlpatterns = [
     path('terms/', views.public_placeholder, {'title': 'Terms & Conditions'}, name='terms'),
     path('privacy-policy/', views.public_placeholder, {'title': 'Privacy Policy'}, name='privacy_policy'),
     path('help/', views.public_placeholder, {'title': 'Help & Support'}, name='help'),
+    path('customer/developer-details/', views.developer_details, name='developer_details'),
     path('account/password/', views.CustomerPasswordChangeView.as_view(), name='password_change'),
     path('account/password/done/', views.CustomerPasswordChangeDoneView.as_view(), name='password_change_done'),
 ]

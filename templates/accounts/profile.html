@@ -1,7 +1,25 @@
 {% extends 'base.html' %}
 {% block title %}Shopkeeper profile · Shop Coin{% endblock %}
 {% block content %}
+{% if user.profile.role == 'SHOPKEEPER' %}
 <div class="container app-shell py-4 shopkeeper-profile-page">
+  <section class="shopkeeper-profile-mobile-top" aria-label="Shopkeeper profile summary">
+    <div class="shopkeeper-profile-mobile-identity">
+      <span class="shopkeeper-profile-mobile-avatar">{% if shop and shop.logo %}<img src="{{ shop.logo.url }}" alt="{{ shop.name }} logo">{% else %}<i class="fa-solid fa-store" aria-hidden="true"></i>{% endif %}</span>
+      <div><strong>{{ shop.name|default:user.get_full_name|default:user.username }}</strong><span>{{ shop.city|default:shop.state|default:'Shopkeeper account' }}</span></div>
+      <a class="profile-head-icon" href="{% url 'shops:notifications' %}" aria-label="Notifications"><i class="fa-regular fa-bell"></i></a>
+      <a class="profile-head-icon" href="#shopkeeper-profile-menu" aria-label="Profile settings"><i class="fa-solid fa-sliders"></i></a>
+    </div>
+  </section>
+  <nav class="shopkeeper-profile-mobile-menu" id="shopkeeper-profile-menu" aria-label="Shopkeeper profile settings">
+    <a class="settings-row" href="#edit-profile"><i class="fa-regular fa-pen-to-square"></i><span>Edit profile</span><i class="fa-solid fa-chevron-right"></i></a>
+    <a class="settings-row" href="{% url 'shops:password_change' %}"><i class="fa-solid fa-lock"></i><span>Change password</span><i class="fa-solid fa-chevron-right"></i></a>
+    <a class="settings-row" href="{% url 'shops:notifications' %}"><i class="fa-regular fa-bell"></i><span>Notification settings</span><i class="fa-solid fa-chevron-right"></i></a>
+    <a class="settings-row" href="#policies"><i class="fa-solid fa-shield-halved"></i><span>Policies &amp; privacy</span><i class="fa-solid fa-chevron-right"></i></a>
+    <a class="settings-row" href="#trust"><i class="fa-solid fa-store"></i><span>Shop verification &amp; trust</span><i class="fa-solid fa-chevron-right"></i></a>
+    <a class="settings-row" href="#developer"><i class="fa-solid fa-code"></i><span>Developer details</span><i class="fa-solid fa-chevron-right"></i></a>
+    <a class="settings-row" href="#documentation"><i class="fa-regular fa-circle-question"></i><span>Help &amp; guides</span><i class="fa-solid fa-chevron-right"></i></a>
+  </nav>
   <header class="page-heading"><h1 class="h3">Profile</h1><p class="text-muted">Shop and account details</p></header>
   <section class="form-panel profile-edit-panel mt-3" id="edit-profile">
     <span class="eyebrow">Account settings</span><h2 class="h4 mt-2">Edit profile</h2>
@@ -42,4 +60,16 @@
   <section class="panel-card mt-3" id="benefits"><h2 class="h5">ShopCoin benefits</h2><ul class="profile-benefit-list"><li>Customer management</li><li>Digital billing and sales tracking</li><li>Udhar tracking and payment history</li><li>Shop-specific coin and loyalty rules</li><li>Customer messaging</li><li>Business analytics and reports</li></ul></section>
   <form method="post" action="{% url 'accounts:logout' %}" class="form-panel mt-3">{% csrf_token %}<button type="submit" class="btn btn-outline-danger w-100"><i class="fa-solid fa-arrow-right-from-bracket me-2"></i>Log out</button></form>
 </div>
+{% else %}
+<div class="container app-shell py-4"><div class="form-panel profile-edit-panel">
+  <a class="back-link" href="{% url 'customers:profile' %}"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Profile</a>
+  <span class="eyebrow d-block mt-4">Account settings</span><h1 class="h3 mt-2">Edit profile</h1><p class="text-muted">Update your contact details and preferences.</p>
+  <form method="post" enctype="multipart/form-data" novalidate data-loading>{% csrf_token %}
+    {% if profile.image %}<div class="mb-3"><span class="form-label d-block">Current profile photo</span><img class="shop-profile-logo" src="{{ profile.image.url }}" alt="Profile photo"></div>{% endif %}
+    {% for field in form %}<div class="mb-3"><label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}{% for error in field.errors %}<div class="invalid-feedback d-block">{{ error }}</div>{% endfor %}</div>{% endfor %}
+    {% for error in form.non_field_errors %}<div class="alert alert-danger">{{ error }}</div>{% endfor %}
+    <button type="submit" class="btn btn-brand btn-lg w-100">Save changes</button>
+  </form>
+</div></div>
+{% endif %}
 {% endblock %}
