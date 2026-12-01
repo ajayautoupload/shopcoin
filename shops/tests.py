@@ -50,6 +50,53 @@ class ShopFlowTests(TestCase):
         response = self.client.get(reverse('shops:shop_create'))
         self.assertContains(response, 'placeholder="Enter Your Shop Name"', html=False)
 
+    def test_shopkeeper_dashboard_starts_with_todays_sales_and_keeps_dashboard_cards(self):
+        shop = Shop.objects.create(owner=self.owner, **self.shop_data)
+        self.client.force_login(self.owner)
+        response = self.client.get(reverse('shops:dashboard'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Today's Sales")
+        self.assertContains(response, 'Customers')
+        self.assertContains(response, 'Coins issued')
+        self.assertContains(response, 'Quick actions')
+
+    def test_customer_list_has_single_dropdown_and_no_add_customer_button(self):
+        shop = Shop.objects.create(owner=self.owner, **self.shop_data)
+        customer_user = User.objects.create_user('list-customer', password='StrongPass!482', first_name='Riya')
+        UserProfile.objects.create(user=customer_user, role=UserProfile.Role.CUSTOMER)
+        CustomerProfile.objects.create(user=customer_user, phone='9123456789', connected_shop=shop)
+        self.client.force_login(self.owner)
+        response = self.client.get(reverse('shops:customers'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Riya')
+        self.assertContains(response, 'customer-sticky-search')
+        self.assertContains(response, 'fa-chevron-down')
+        self.assertNotContains(response, 'Add Customer')
+
+    def test_shopkeeper_profile_updates_user_and_shop_details(self):
+        shop = Shop.objects.create(owner=self.owner, **self.shop_data)
+        self.client.force_login(self.owner)
+        response = self.client.get(reverse('shops:profile'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Policies')
+        self.assertContains(response, 'Security')
+        self.assertContains(response, 'Trust and business information')
+        data = {
+            'first_name': 'Asha', 'last_name': 'Sharma', 'email': 'asha@example.com',
+            'phone': '9876543210', 'business_name': 'Asha Retail', 'contact_email': 'contact@example.com',
+            'shop_name': 'Asha Store', 'shop_description': 'Clothing and accessories',
+            'shop_address': '15 Market Road', 'shop_city': 'Jaipur', 'shop_state': 'Rajasthan',
+            'shop_pincode': '302001', 'shop_email': 'store@example.com',
+        }
+        response = self.client.post(reverse('shops:profile'), data)
+        self.assertRedirects(response, reverse('shops:profile'))
+        self.owner.refresh_from_db()
+        shop.refresh_from_db()
+        self.assertEqual(self.owner.get_full_name(), 'Asha Sharma')
+        self.assertEqual(shop.name, 'Asha Store')
+        self.assertEqual(shop.address, '15 Market Road')
+        self.assertEqual(shop.city, 'Jaipur')
+
     def test_credit_tab_uses_live_outstanding_and_new_credit_amounts(self):
         shop = Shop.objects.create(owner=self.owner, **self.shop_data)
         customer = self.customer.customer_profile

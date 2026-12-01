@@ -96,6 +96,7 @@
     try { soundEnabled = localStorage.getItem('shopcoin-chat-sound') === 'on'; } catch (_) {}
     applyChatSound(soundEnabled);
     translateElement(document.body, language);
+    window.dispatchEvent(new CustomEvent('shopcoin-language-change', {detail: {language}}));
   }
 
   function loadCatalogue(language) {

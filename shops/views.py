@@ -1,4 +1,6 @@
 from django.contrib import messages
+from django.contrib.auth.forms import PasswordChangeForm
+from django.contrib.auth import update_session_auth_hash
 from django.core.paginator import Paginator
 from datetime import timedelta
 from django.db import IntegrityError, transaction
@@ -666,9 +668,28 @@ def placeholder(request, title):
 @shopkeeper_required
 def profile(request):
     instance = request.user.shopkeeper_profile
-    form = ShopkeeperProfileForm(request.POST or None, instance=instance, user=request.user)
+    shop = Shop.objects.filter(owner=request.user).first()
+    form = ShopkeeperProfileForm(
+        request.POST or None, request.FILES or None, instance=instance,
+        user=request.user, shop=shop,
+    )
     if request.method == 'POST' and form.is_valid():
         form.save()
         messages.success(request, 'Your profile has been updated.')
         return redirect('shops:profile')
-    return render(request, 'accounts/profile.html', {'form': form, 'profile_title': 'Your profile'})
+    return render(request, 'accounts/profile.html', {
+        'form': form, 'profile_title': 'Your profile', 'shop': shop,
+        'customer_count': shop.connected_customers.count() if shop else 0,
+    })
+
+
+@shopkeeper_required
+@require_http_methods(['GET', 'POST'])
+def password_change(request):
+    form = PasswordChangeForm(request.user, request.POST or None)
+    if request.method == 'POST' and form.is_valid():
+        user = form.save()
+        update_session_auth_hash(request, user)
+        messages.success(request, 'Your password has been changed.')
+        return redirect('shops:profile')
+    return render(request, 'accounts/password_change.html', {'form': form, 'profile_title': 'Change password'})

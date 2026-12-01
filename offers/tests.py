@@ -89,7 +89,7 @@ class ShopPromotionBannerTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertFalse(ShopAd.objects.exists())
 
-    def test_banner_form_accepts_optional_copy_and_optional_cta_pair(self):
+    def test_banner_form_accepts_optional_copy_and_optional_cta_destination(self):
         image_data = BytesIO()
         Image.new('RGB', (16, 6), color='green').save(image_data, format='PNG')
         image_bytes = image_data.getvalue()
@@ -110,5 +110,13 @@ class ShopPromotionBannerTests(TestCase):
             'end_date': (timezone.localdate() + timedelta(days=7)).isoformat(),
             'is_active': 'on',
         }, {'image': SimpleUploadedFile('banner.png', image_bytes, content_type='image/png')})
-        self.assertFalse(form.is_valid())
-        self.assertIn('cta_url', form.errors)
+        self.assertTrue(form.is_valid(), form.errors)
+
+        form = ShopAdForm({
+            'title': '', 'description': '', 'offer_text': '',
+            'cta_text': '', 'cta_url': '', 'display_order': 0,
+            'start_date': timezone.localdate().isoformat(),
+            'end_date': (timezone.localdate() + timedelta(days=7)).isoformat(),
+            'is_active': 'on',
+        }, {'image': SimpleUploadedFile('banner.png', image_bytes, content_type='image/png')})
+        self.assertTrue(form.is_valid(), form.errors)

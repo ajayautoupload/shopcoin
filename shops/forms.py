@@ -47,7 +47,7 @@ class ShopAdForm(forms.ModelForm):
         help_texts = {
             'image': 'Wide images around 16:6 or 3:1 work best.',
             'display_order': 'Lower numbers are shown first.',
-            'cta_text': 'Optional button label. Add a destination link too.',
+            'cta_text': 'Optional button label. A button appears only when a destination link is provided.',
             'cta_url': 'Optional destination for the banner button.',
         }
 
@@ -60,8 +60,4 @@ class ShopAdForm(forms.ModelForm):
         cleaned = super().clean()
         if cleaned.get('display_order') is None:
             cleaned['display_order'] = 0
-        if cleaned.get('cta_text') and not cleaned.get('cta_url'):
-            self.add_error('cta_url', 'Add a destination link when you provide button text.')
-        if cleaned.get('cta_url') and not cleaned.get('cta_text'):
-            self.add_error('cta_text', 'Add button text when you provide a destination link.')
         return cleaned

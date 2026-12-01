@@ -1,4 +1,5 @@
 from django import forms
+from django.core.validators import RegexValidator
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth import get_user_model
 from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
@@ -227,17 +228,57 @@ class ShopkeeperProfileForm(forms.ModelForm):
     first_name = forms.CharField(max_length=150)
     last_name = forms.CharField(max_length=150, required=False)
     email = forms.EmailField()
+    shop_name = forms.CharField(max_length=180, label='Shop name', required=False)
+    shop_description = forms.CharField(label='Shop description', required=False, widget=forms.Textarea(attrs={'rows': 3}))
+    shop_logo = forms.ImageField(label='Shop logo', required=False)
+    shop_address = forms.CharField(max_length=255, label='Shop address', required=False)
+    shop_city = forms.CharField(max_length=100, label='City', required=False)
+    shop_state = forms.CharField(max_length=100, label='State', required=False)
+    shop_pincode = forms.CharField(
+        max_length=10, label='PIN code', required=False,
+        validators=[RegexValidator(r'^[0-9A-Za-z -]{4,10}$', 'Enter a valid postal code.')],
+    )
+    shop_email = forms.EmailField(label='Shop email', required=False)
 
     class Meta:
         model = ShopkeeperProfile
         fields = ('phone', 'business_name', 'contact_email')
 
-    def __init__(self, *args, user, **kwargs):
+    def __init__(self, *args, user, shop=None, **kwargs):
         self.user = user
+        self.shop = shop
         super().__init__(*args, **kwargs)
         self.fields['first_name'].initial = user.first_name
         self.fields['last_name'].initial = user.last_name
         self.fields['email'].initial = user.email
+        if shop:
+            self.fields['shop_name'].initial = shop.name
+            self.fields['shop_description'].initial = shop.description
+            self.fields['shop_address'].initial = shop.address
+            self.fields['shop_city'].initial = shop.city
+            self.fields['shop_state'].initial = shop.state
+            self.fields['shop_pincode'].initial = shop.pincode
+            self.fields['shop_email'].initial = shop.email
+            for field_name in ('shop_name', 'shop_address', 'shop_city', 'shop_state', 'shop_pincode'):
+                self.fields[field_name].required = True
+        text_placeholders = {
+            'first_name': ('अपना पहला नाम लिखें', 'Enter your first name'),
+            'last_name': ('अपना अंतिम नाम लिखें', 'Enter your last name'),
+            'email': ('अपना ईमेल पता दर्ज करें', 'Enter your email address'),
+            'phone': ('मोबाइल नंबर दर्ज करें', 'Enter your mobile number'),
+            'business_name': ('व्यवसाय का नाम लिखें', 'Enter your business name'),
+            'contact_email': ('संपर्क ईमेल दर्ज करें', 'Enter a contact email'),
+            'shop_name': ('दुकान का नाम लिखें', 'Enter your shop name'),
+            'shop_description': ('दुकान का संक्षिप्त परिचय लिखें', 'Describe your shop'),
+            'shop_address': ('दुकान का पूरा पता लिखें', 'Enter the full shop address'),
+            'shop_city': ('शहर का नाम लिखें', 'Enter the city'),
+            'shop_state': ('राज्य का नाम लिखें', 'Enter the state'),
+            'shop_pincode': ('पिन कोड दर्ज करें', 'Enter the PIN code'),
+            'shop_email': ('दुकान का ईमेल दर्ज करें', 'Enter the shop email'),
+        }
+        for name, (hi, en) in text_placeholders.items():
+            self.fields[name].widget.attrs['placeholder'] = f'{hi} / {en}'
+        self.fields['shop_logo'].widget.attrs['accept'] = 'image/*'
 
     def clean_email(self):
         email = self.cleaned_data['email'].strip().lower()
@@ -253,6 +294,19 @@ class ShopkeeperProfileForm(forms.ModelForm):
             self.user.last_name = self.cleaned_data['last_name']
             self.user.email = self.cleaned_data['email']
             self.user.save(update_fields=('first_name', 'last_name', 'email'))
+            if self.shop:
+                shop = self.shop
+                shop.name = self.cleaned_data['shop_name']
+                shop.description = self.cleaned_data['shop_description']
+                shop.address = self.cleaned_data['shop_address']
+                shop.city = self.cleaned_data['shop_city']
+                shop.state = self.cleaned_data['shop_state']
+                shop.pincode = self.cleaned_data['shop_pincode']
+                shop.email = self.cleaned_data['shop_email']
+                shop.phone = self.cleaned_data['phone']
+                if self.cleaned_data.get('shop_logo'):
+                    shop.logo = self.cleaned_data['shop_logo']
+                shop.save()
         return profile
 
 

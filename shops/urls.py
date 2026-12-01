@@ -22,6 +22,7 @@ urlpatterns = [
     path('shopkeeper/customers/add/', views.customer_create, name='customer_create'),
     path('shopkeeper/coins/', views.placeholder, {'title': 'Coins'}, name='coins'),
     path('shopkeeper/profile/', views.profile, name='profile'),
+    path('shopkeeper/profile/password/', views.password_change, name='password_change'),
     path('shopkeeper/notifications/', views.placeholder, {'title': 'Notifications'}, name='notifications'),
     path('shopkeeper/bills/', views.bills, name='bills'),
     path('shopkeeper/credits/', views.credit_list, name='credits'),
