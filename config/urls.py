@@ -22,10 +22,14 @@ from django.contrib import admin
 from django.urls import include, path, re_path
 
 from core.admin_dashboard import admin_dashboard
+from core.admin_whatsapp import whatsapp_manual_retry, whatsapp_message_detail, whatsapp_message_list
 from core.views import serve_local_media
 
 urlpatterns = [
     path('admin/', admin_dashboard, name='admin_dashboard'),
+    path('admin/whatsapp/', whatsapp_message_list, name='admin_whatsapp_messages'),
+    path('admin/whatsapp/<int:message_id>/', whatsapp_message_detail, name='admin_whatsapp_detail'),
+    path('admin/whatsapp/<int:message_id>/retry/', whatsapp_manual_retry, name='admin_whatsapp_retry'),
     path('admin/', admin.site.urls),
     path('webhooks/', include('notifications.urls')),
     path('', include(('notifications.chat_urls', 'messaging'), namespace='messaging')),

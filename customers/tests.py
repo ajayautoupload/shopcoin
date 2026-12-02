@@ -47,6 +47,31 @@ class CustomerShopExperienceTests(TestCase):
         self.profile.refresh_from_db()
         self.assertEqual(self.profile.connected_shop, self.shop)
 
+    def test_customer_can_explicitly_opt_in_to_whatsapp_bill_updates(self):
+        response = self.client.post(reverse('customers:edit_profile'), {
+            'first_name': 'Rahul', 'last_name': 'Buyer', 'email': 'buyer@example.com',
+            'phone': self.profile.phone, 'address': '', 'city': '', 'state': '', 'pincode': '',
+            'notifications_enabled': 'on', 'whatsapp_consent': 'on',
+        })
+        self.assertEqual(response.status_code, 302)
+        self.profile.refresh_from_db()
+        self.assertTrue(self.profile.whatsapp_consent)
+        self.assertIsNotNone(self.profile.whatsapp_consent_at)
+        self.assertEqual(self.profile.whatsapp_consent_source, 'customer_profile')
+
+    def test_whatsapp_consent_checkbox_is_separate_from_generic_notifications(self):
+        self.profile.notifications_enabled = False
+        self.profile.save(update_fields=('notifications_enabled',))
+        response = self.client.post(reverse('customers:edit_profile'), {
+            'first_name': 'Rahul', 'last_name': '', 'email': 'buyer@example.com',
+            'phone': self.profile.phone, 'address': '', 'city': '', 'state': '', 'pincode': '',
+            'notifications_enabled': 'on',
+        })
+        self.assertEqual(response.status_code, 302)
+        self.profile.refresh_from_db()
+        self.assertTrue(self.profile.notifications_enabled)
+        self.assertFalse(self.profile.whatsapp_consent)
+
     def test_shopkeeper_connection_request_cannot_move_customer_to_second_shop(self):
         connect_customer_to_shop(self.profile, self.shop)
         self.client.force_login(self.other_shop.owner)

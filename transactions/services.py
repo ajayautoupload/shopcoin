@@ -1,5 +1,6 @@
 from decimal import Decimal, InvalidOperation
 from uuid import UUID
+import logging
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -25,6 +26,7 @@ from .models import (
 
 
 CENT = Decimal('0.01')
+logger = logging.getLogger(__name__)
 
 
 @transaction.atomic
@@ -265,6 +267,14 @@ def create_bill(*, shopkeeper, shop, customer_id, idempotency_key, discount, ite
         )
     from notifications.services import create_purchase_thank_you_notification
     create_purchase_thank_you_notification(bill=bill)
+    # Outbox persistence is best-effort and isolated by a savepoint. The actual
+    # provider call is registered by the notifier for after this bill commits.
+    try:
+        with transaction.atomic():
+            from notifications.whatsapp import queue_bill_whatsapp_notification
+            queue_bill_whatsapp_notification(bill=bill)
+    except Exception:
+        logger.error('WhatsApp bill outbox queue failed (bill_id=%s)', bill.pk)
     return bill, True
 
 

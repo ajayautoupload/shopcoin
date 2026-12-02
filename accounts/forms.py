@@ -167,6 +167,17 @@ class ShopkeeperCustomerEditForm(forms.ModelForm):
         self.fields['first_name'].initial = user.first_name
         self.fields['last_name'].initial = user.last_name
         self.fields['email'].initial = user.email
+        profile = getattr(user, 'profile', None)
+        # WhatsApp consent is customer-controlled and intentionally excluded
+        # from the shopkeeper edit form. Keep this localization safe if the
+        # form's field set changes in the future.
+        if 'whatsapp_consent' in self.fields:
+            if profile and profile.preferred_language == 'hi':
+                self.fields['whatsapp_consent'].label = 'WhatsApp पर बिल अपडेट'
+                self.fields['whatsapp_consent'].help_text = 'अपने दर्ज मोबाइल नंबर पर ShopCoin बिल अपडेट पाने के लिए सहमति दें।'
+            else:
+                self.fields['whatsapp_consent'].label = 'WhatsApp bill updates'
+                self.fields['whatsapp_consent'].help_text = 'Opt in to receive ShopCoin bill updates at your registered mobile number.'
 
     def clean_phone(self):
         phone = self.cleaned_data['phone']
@@ -192,11 +203,12 @@ class CustomerProfileForm(forms.ModelForm):
 
     class Meta:
         model = CustomerProfile
-        fields = ('phone', 'image', 'address', 'city', 'state', 'pincode', 'notifications_enabled', 'privacy_show_name')
+        fields = ('phone', 'image', 'address', 'city', 'state', 'pincode', 'notifications_enabled', 'whatsapp_consent', 'privacy_show_name')
 
     def __init__(self, *args, user, **kwargs):
         self.user = user
         super().__init__(*args, **kwargs)
+        self.initial_whatsapp_consent = bool(self.instance.whatsapp_consent)
         self.fields['first_name'].initial = user.first_name
         self.fields['last_name'].initial = user.last_name
         self.fields['email'].initial = user.email
@@ -217,6 +229,11 @@ class CustomerProfileForm(forms.ModelForm):
     def save(self, commit=True):
         profile = super().save(commit=commit)
         if commit:
+            if self.cleaned_data.get('whatsapp_consent') and not self.initial_whatsapp_consent:
+                from django.utils import timezone
+                profile.whatsapp_consent_at = timezone.now()
+                profile.whatsapp_consent_source = 'customer_profile'
+                profile.save(update_fields=('whatsapp_consent_at', 'whatsapp_consent_source', 'updated_at'))
             self.user.first_name = self.cleaned_data['first_name']
             self.user.last_name = self.cleaned_data['last_name']
             self.user.email = self.cleaned_data['email']

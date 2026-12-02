@@ -11,7 +11,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from accounts.models import CustomerProfile, ShopkeeperProfile, UserProfile
-from notifications.models import InAppNotification
+from notifications.models import InAppNotification, WhatsAppMessage
 from offers.models import ShopAd, ShopOffer
 from shops.models import Product, Shop
 from transactions.models import Bill, BillPayment, Credit, CreditPayment
@@ -107,6 +107,12 @@ def admin_dashboard(request):
     purchase_issued = completed_coins.filter(coin_source=CoinLedger.Source.PURCHASE).aggregate(value=Sum('coin_delta'))['value'] or 0
     website_issued = completed_coins.filter(coin_source=CoinLedger.Source.WEBSITE_ENGAGEMENT).aggregate(value=Sum('coin_delta'))['value'] or 0
     pending_statuses = (CoinRedemptionRequest.Status.PENDING_CUSTOMER, CoinRedemptionRequest.Status.PENDING_SHOPKEEPER)
+    whatsapp_stats = WhatsAppMessage.objects.filter(direction=WhatsAppMessage.Direction.OUTBOUND).aggregate(
+        total=Count('pk'), pending=Count('pk', filter=Q(status=WhatsAppMessage.Status.PENDING)),
+        failed=Count('pk', filter=Q(status=WhatsAppMessage.Status.FAILED)),
+        delivered=Count('pk', filter=Q(status=WhatsAppMessage.Status.DELIVERED)),
+        read=Count('pk', filter=Q(status=WhatsAppMessage.Status.READ)),
+    )
 
     cards = [
         {'label': 'Total Customers', 'value': CustomerProfile.objects.filter(is_deleted=False).count(), 'icon': 'fa-users', 'tone': 'blue', 'url': _admin_list_url(CustomerProfile)},
@@ -192,7 +198,10 @@ def admin_dashboard(request):
             {'label': 'Offers', 'url': _admin_list_url(ShopOffer), 'icon': 'fa-tags'},
             {'label': 'Advertisements', 'url': _admin_list_url(ShopAd), 'icon': 'fa-rectangle-ad'},
             {'label': 'Notifications', 'url': _admin_list_url(InAppNotification), 'icon': 'fa-bell'},
+            {'label': 'WhatsApp Monitoring', 'url': reverse('admin_whatsapp_messages'), 'icon': 'fa-brands fa-whatsapp'},
         ],
         'profile_url': reverse('admin:auth_user_change', args=(request.user.pk,)),
+        'whatsapp_stats': whatsapp_stats,
+        'whatsapp_url': reverse('admin_whatsapp_messages'),
     }
     return render(request, 'admin/dashboard.html', context)

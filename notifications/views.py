@@ -10,7 +10,8 @@ from django.http import HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods, require_POST
 
-from .models import PushSubscription
+from .models import PushSubscription, WhatsAppWebhookEvent
+from .whatsapp_webhooks import persist_webhook_payload
 
 
 @login_required
@@ -103,6 +104,10 @@ def whatsapp_webhook(request):
     if not app_secret:
         return HttpResponse("Webhook secret not configured", status=500)
 
+    content_length = request.META.get('CONTENT_LENGTH')
+    if content_length and content_length.isdigit() and int(content_length) > 1_000_000:
+        return HttpResponse("Payload too large", status=413)
+
     signature = request.headers.get("X-Hub-Signature-256", "")
     if not signature.startswith("sha256="):
         return HttpResponse("Missing signature", status=403)
@@ -121,5 +126,17 @@ def whatsapp_webhook(request):
     except (json.JSONDecodeError, UnicodeDecodeError):
         return HttpResponseBadRequest("Invalid JSON")
 
-    # Webhook event received. Event processing will be added separately.
+    # Validly signed but unknown payload shapes are recorded for safe inspection;
+    # the receiver still acknowledges them so Meta does not retry forever.
+    try:
+        persist_webhook_payload(payload)
+    except (TypeError, ValueError):
+        # A malformed/unsupported nested event must not turn the webhook into a
+        # 500 response. Persist a compact opaque record for later diagnostics.
+        fallback = {'payload_type': type(payload).__name__}
+        event_key = hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode('utf-8')).hexdigest()
+        WhatsAppWebhookEvent.objects.get_or_create(
+            event_key=event_key,
+            defaults={'event_type': 'unknown:malformed', 'payload': fallback, 'processed': True},
+        )
     return HttpResponse("EVENT_RECEIVED", status=200)

@@ -12,3 +12,4 @@ html[data-theme="dark"]{--admin-bg:#121a20;--admin-card:#1b2730;--admin-ink:#edf
   margin: 0;
   line-height: 1;
 }
+.whatsapp-overview{padding:18px;margin-bottom:18px}.whatsapp-overview h2 i{color:#25a366;margin-right:6px}.whatsapp-overview-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-top:14px}.whatsapp-overview-grid>div{padding:12px;border:1px solid var(--admin-line);border-radius:7px}.whatsapp-overview-grid span,.whatsapp-overview-grid strong{display:block}.whatsapp-overview-grid span{color:var(--admin-muted);font-size:10px}.whatsapp-overview-grid strong{margin-top:5px;color:var(--admin-ink);font-size:20px}@media(max-width:640px){.whatsapp-overview{padding:13px}.whatsapp-overview-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.whatsapp-overview-grid strong{font-size:17px}}

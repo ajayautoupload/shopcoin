@@ -8,7 +8,7 @@ from uuid import uuid4
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, connection, connections, transaction
-from django.test import TestCase, TransactionTestCase
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -17,7 +17,7 @@ from shops.models import Product, Shop
 from transactions.models import Bill, BillEditHistory, BillPayment, Credit, CreditPayment
 from transactions.services import create_bill, set_bill_status
 from wallet.models import CoinLedger, CoinRedemption, CoinRedemptionRequest, CoinRule, CoinValue, Wallet
-from notifications.models import InAppNotification
+from notifications.models import InAppNotification, WhatsAppMessage
 from wallet.services import get_customer_coin_summary, get_coin_rule_for_balance
 
 User = get_user_model()
@@ -157,6 +157,73 @@ class BillFlowTests(TestCase):
             redemption_coins=coins,
             items=[{'product': None, 'product_name': 'Bill item', 'quantity': 1, 'unit_price': total}],
         )
+
+    @override_settings(WHATSAPP_BILL_TEMPLATE_NAME='shopcoin_bill_notice')
+    def test_bill_with_explicit_whatsapp_consent_persists_outbox_without_web_request_dispatch(self):
+        from unittest.mock import patch
+        self.customer.whatsapp_consent = True
+        self.customer.whatsapp_consent_at = timezone.now()
+        self.customer.whatsapp_consent_source = 'test'
+        self.customer.save(update_fields=('whatsapp_consent', 'whatsapp_consent_at', 'whatsapp_consent_source'))
+        with patch('notifications.whatsapp.dispatch_queued_template_message') as dispatch:
+            with self.captureOnCommitCallbacks(execute=False) as callbacks:
+                bill, created = self.create()
+            self.assertTrue(created)
+            message = WhatsAppMessage.objects.get(bill=bill, notification_type='BILL_CREATED')
+            self.assertEqual(message.status, WhatsAppMessage.Status.PENDING)
+            self.assertEqual(message.template_name, 'shopcoin_bill_notice')
+            self.assertEqual(message.template_parameters, ['bill-customer', 'Bill Shop', bill.bill_number, '1800.00'])
+            self.assertEqual(message.shop, self.shop)
+            self.assertEqual(message.customer, self.customer)
+            self.assertEqual(len(callbacks), 0)
+            dispatch.assert_not_called()
+        self.assertTrue(InAppNotification.objects.filter(user=self.customer_user, event_key=f'bill-purchase-thank-you:{bill.pk}').exists())
+
+    @override_settings(WHATSAPP_BILL_TEMPLATE_NAME='shopcoin_bill_notice')
+    def test_bill_without_whatsapp_consent_or_phone_does_not_queue(self):
+        bill, _ = self.create()
+        self.assertFalse(self.customer.whatsapp_consent)
+        self.assertFalse(WhatsAppMessage.objects.filter(bill=bill, notification_type='BILL_CREATED').exists())
+        self.customer.whatsapp_consent = True
+        self.customer.phone = ''
+        self.customer.save(update_fields=('whatsapp_consent', 'phone'))
+        later, _ = self.create()
+        self.assertFalse(WhatsAppMessage.objects.filter(bill=later, notification_type='BILL_CREATED').exists())
+
+    @override_settings(WHATSAPP_BILL_TEMPLATE_NAME='shopcoin_bill_notice')
+    def test_repeated_idempotent_bill_processing_does_not_duplicate_whatsapp_notification(self):
+        self.customer.whatsapp_consent = True
+        self.customer.save(update_fields=('whatsapp_consent',))
+        key = uuid4()
+        bill, created = self.create(key=key)
+        duplicate, created_again = self.create(key=key)
+        self.assertTrue(created)
+        self.assertFalse(created_again)
+        self.assertEqual(bill.pk, duplicate.pk)
+        self.assertEqual(WhatsAppMessage.objects.filter(bill=bill, notification_type='BILL_CREATED').count(), 1)
+
+    def test_whatsapp_queue_failure_does_not_rollback_bill_or_in_app_notification(self):
+        from unittest.mock import patch
+        with patch('notifications.whatsapp.queue_bill_whatsapp_notification', side_effect=RuntimeError('queue unavailable')):
+            bill, created = self.create()
+        self.assertTrue(created)
+        self.assertTrue(Bill.objects.filter(pk=bill.pk).exists())
+        self.assertTrue(InAppNotification.objects.filter(user=self.customer_user, event_key=f'bill-purchase-thank-you:{bill.pk}').exists())
+
+    def test_existing_customer_default_is_not_whatsapp_opted_in(self):
+        self.assertFalse(self.customer.whatsapp_consent)
+        self.assertIsNone(self.customer.whatsapp_consent_at)
+        self.assertEqual(self.customer.whatsapp_consent_source, '')
+
+    def test_missing_template_configuration_records_unsent_bill_notification(self):
+        self.customer.whatsapp_consent = True
+        self.customer.save(update_fields=('whatsapp_consent',))
+        with self.captureOnCommitCallbacks(execute=True):
+            bill, _ = self.create()
+        message = WhatsAppMessage.objects.get(bill=bill, notification_type='BILL_CREATED')
+        self.assertEqual(message.status, WhatsAppMessage.Status.FAILED)
+        self.assertEqual(message.error_code, 'TEMPLATE_NOT_CONFIGURED')
+        self.assertFalse(message.template_name)
 
     def edit_payload(self, *, reason='Corrected line details', price='2000.00', discount='200.00'):
         return {
@@ -1191,7 +1258,7 @@ class PostgreSQLRedemptionConcurrencyTests(TransactionTestCase):
             idempotency_key=uuid4(), discount='0.00', payment_received='0.00',
             items=[{'product_name': 'Source purchase', 'quantity': 1, 'unit_price': '1000.00'}],
         )
-        keys = (uuid4(), uuid4())
+        keys = iter((uuid4(), uuid4()))
         def submit(key):
             try:
                 bill, created = create_bill(
@@ -1203,7 +1270,7 @@ class PostgreSQLRedemptionConcurrencyTests(TransactionTestCase):
                 return ('completed' if created else 'duplicate', bill.pk)
             except ValidationError:
                 return ('insufficient', None)
-        results = self._parallel_calls(lambda: submit(keys.pop()))
+        results = self._parallel_calls(lambda: submit(next(keys)))
         self.wallet.refresh_from_db()
         self.assertCountEqual([item[0] for item in results], ['completed', 'insufficient'])
         self.assertEqual(self.wallet.balance, 2)

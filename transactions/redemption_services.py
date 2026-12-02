@@ -91,16 +91,17 @@ def _settle_pending_bill(*, bill, payment_received):
 @transaction.atomic
 def finalize_legacy_bill_without_redemption(*, request_obj, shopkeeper, shop):
     """Safely settle an old approval-workflow bill without deducting any coins."""
-    request_obj = CoinRedemptionRequest.objects.select_for_update().select_related(
-        'customer', 'requested_bill',
-    ).get(pk=request_obj.pk)
+    # Lock only the request row here. ``requested_bill`` is nullable, and
+    # PostgreSQL cannot apply FOR UPDATE to the nullable side of a LEFT JOIN.
+    # The linked bill is locked separately below before it is read or settled.
+    request_obj = CoinRedemptionRequest.objects.select_for_update().get(pk=request_obj.pk)
     if request_obj.requested_bill_id is None:
         raise ValidationError('This is not a bill-linked redemption request.')
-    if request_obj.shop_id != shop.pk or request_obj.requested_bill.shop_id != shop.pk:
-        raise ValidationError('This redemption does not belong to the selected shop.')
-    if request_obj.requested_bill.created_by_id != shopkeeper.pk:
-        raise ValidationError('Only the shopkeeper who generated this bill may finalize its redemption.')
     bill = Bill.objects.select_for_update().get(pk=request_obj.requested_bill_id)
+    if request_obj.shop_id != shop.pk or bill.shop_id != shop.pk:
+        raise ValidationError('This redemption does not belong to the selected shop.')
+    if bill.created_by_id != shopkeeper.pk:
+        raise ValidationError('Only the shopkeeper who generated this bill may finalize its redemption.')
     if bill.status == Bill.Status.COMPLETED:
         return bill, None
     if request_obj.status not in (

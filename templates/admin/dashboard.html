@@ -44,6 +44,7 @@
         <a class="menu-link" href="{{ quick_links.15.url }}"><i class="fa-solid fa-tags"></i><span>Offers</span></a>
         <a class="menu-link" href="{{ quick_links.16.url }}"><i class="fa-solid fa-rectangle-ad"></i><span>Advertisements</span></a>
         <a class="menu-link" href="{{ quick_links.17.url }}"><i class="fa-solid fa-bell"></i><span>Notifications</span>{% if unread_notifications %}<b class="menu-count">{{ unread_notifications }}</b>{% endif %}</a>
+        <a class="menu-link" href="{{ whatsapp_url }}"><i class="fa-brands fa-whatsapp"></i><span>WhatsApp Monitoring</span></a>
         <p class="menu-heading">System</p>
         <span class="menu-link menu-disabled" aria-disabled="true"><i class="fa-solid fa-chart-pie"></i><span>Reports</span><small>Not configured</small></span>
         <a class="menu-link" href="{{ profile_url }}"><i class="fa-solid fa-user-gear"></i><span>Admin Profile</span></a>
@@ -77,6 +78,13 @@
 
         <section class="metrics-grid" aria-label="Platform summary">
           {% for card in cards %}<a class="metric-card" href="{{ card.url }}"><span class="metric-icon {{ card.tone }}"><i class="fa-solid {{ card.icon }}"></i></span><span class="metric-label">{{ card.label }}</span><strong>{{ card.value }}</strong><small>View details <i class="fa-solid fa-arrow-right"></i></small></a>{% endfor %}
+        </section>
+
+        <section class="panel-card whatsapp-overview">
+          <div class="section-title"><div><h2><i class="fa-brands fa-whatsapp"></i> WhatsApp messages</h2><p>Live totals from the persisted outbox</p></div><a href="{{ whatsapp_url }}">Open monitoring <i class="fa-solid fa-arrow-right"></i></a></div>
+          <div class="whatsapp-overview-grid">
+            <div><span>Total</span><strong>{{ whatsapp_stats.total }}</strong></div><div><span>Pending</span><strong>{{ whatsapp_stats.pending }}</strong></div><div><span>Delivered</span><strong>{{ whatsapp_stats.delivered }}</strong></div><div><span>Read</span><strong>{{ whatsapp_stats.read }}</strong></div><div><span>Failed</span><strong>{{ whatsapp_stats.failed }}</strong></div>
+          </div>
         </section>
 
         <section class="panel-card chart-panel">
