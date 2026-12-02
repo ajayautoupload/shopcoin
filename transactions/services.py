@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 
 @transaction.atomic
-def create_bill(*, shopkeeper, shop, customer_id, idempotency_key, discount, items, payment_received=None, redemption_to_apply=None, redemption_coins=0):
+def create_bill(*, shopkeeper, shop, customer_id, idempotency_key, discount, items, payment_received=None, redemption_to_apply=None, redemption_coins=0, grant_whatsapp_consent=False):
     try:
         key = UUID(str(idempotency_key))
         discount = Decimal(discount).quantize(CENT)
@@ -66,6 +66,10 @@ def create_bill(*, shopkeeper, shop, customer_id, idempotency_key, discount, ite
     ).first()
     if customer is None:
         raise ValidationError('This customer is not active and connected to your shop.')
+    if grant_whatsapp_consent:
+        from notifications.whatsapp import is_valid_whatsapp_phone
+        if not is_valid_whatsapp_phone(customer.phone):
+            raise ValidationError('A valid WhatsApp number is required before recording consent.')
 
     applied_redemption = None
     if redemption_to_apply:
@@ -267,6 +271,13 @@ def create_bill(*, shopkeeper, shop, customer_id, idempotency_key, discount, ite
         )
     from notifications.services import create_purchase_thank_you_notification
     create_purchase_thank_you_notification(bill=bill)
+    if grant_whatsapp_consent and not customer.whatsapp_consent:
+        customer.whatsapp_consent = True
+        customer.whatsapp_consent_at = timezone.now()
+        customer.whatsapp_consent_source = 'shopkeeper_billing_checkbox'
+        customer.save(update_fields=(
+            'whatsapp_consent', 'whatsapp_consent_at', 'whatsapp_consent_source', 'updated_at',
+        ))
     # Outbox persistence is best-effort and isolated by a savepoint. The actual
     # provider call is registered by the notifier for after this bill commits.
     try:

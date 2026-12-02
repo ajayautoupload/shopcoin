@@ -73,6 +73,15 @@ def _normalize_phone(phone):
     return value.lstrip('+')
 
 
+def is_valid_whatsapp_phone(phone):
+    """Return whether a saved phone number can be used by the WhatsApp sender."""
+    try:
+        _normalize_phone(phone)
+    except ValueError:
+        return False
+    return True
+
+
 def _normalize_parameters(parameters):
     if parameters is None:
         return []

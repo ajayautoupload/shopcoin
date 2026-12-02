@@ -264,6 +264,11 @@ HI = {
     'Ensure this value is less than or equal to %(limit_value)s.': 'यह मान %(limit_value)s या उससे कम होना चाहिए।',
     'Reverse this payment and any eligible coins?': 'क्या यह भुगतान और उससे जुड़े योग्य कॉइन वापस करें?',
     'Reverse this payment and offset any associated coins?': 'क्या यह भुगतान वापस करके संबंधित कॉइन समायोजित करें?',
+    'Customer agrees to receive bill updates on WhatsApp': 'ग्राहक WhatsApp पर बिल अपडेट पाने के लिए सहमत है',
+    'Ask the customer first. This allows ShopCoin to send bill and transaction updates to this number.': 'पहले ग्राहक से अनुमति लें। इससे ShopCoin इस नंबर पर बिल और लेन-देन के अपडेट भेज सकेगा।',
+    'WhatsApp bill updates are enabled for this customer.': 'इस ग्राहक के लिए WhatsApp बिल अपडेट चालू हैं।',
+    'WhatsApp bill updates are unavailable because this customer has no valid WhatsApp number.': 'इस ग्राहक का मान्य WhatsApp नंबर नहीं है, इसलिए बिल अपडेट उपलब्ध नहीं हैं।',
+    'A valid WhatsApp number is required before recording consent.': 'सहमति दर्ज करने से पहले मान्य WhatsApp नंबर आवश्यक है।',
 }
 
 HI.update({

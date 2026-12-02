@@ -9,11 +9,15 @@
     <p>{{ customer.phone }} · Bill number and date are generated when submitted.</p>
   </header>
 
-  <section class="bill-customer-summary panel-card mt-3" aria-labelledby="bill-customer-title"><h2 id="bill-customer-title" class="h5">Customer Details</h2><div class="bill-customer-summary-body"><span class="bill-customer-avatar" aria-hidden="true">{{ customer.user.first_name|default:customer.phone|slice:':1'|upper }}</span><div><strong data-no-translate>{{ customer.user.get_full_name|default:'Customer' }}</strong><span data-no-translate>{{ customer.phone }}</span><span data-no-translate>{{ customer.user.email|default:'Email not provided' }}</span></div></div></section>
-
   <form method="post" id="bill-form" class="panel-card mt-3 bill-form" data-loading>
     {% csrf_token %}
     {{ form.idempotency_key }}
+  <section class="bill-customer-summary panel-card mt-3" aria-labelledby="bill-customer-title"><h2 id="bill-customer-title" class="h5">Customer Details</h2><div class="bill-customer-summary-body"><span class="bill-customer-avatar" aria-hidden="true">{{ customer.user.first_name|default:customer.phone|slice:':1'|upper }}</span><div><strong data-no-translate>{{ customer.user.get_full_name|default:'Customer' }}</strong><span data-no-translate>{{ customer.phone }}</span><span data-no-translate>{{ customer.user.email|default:'Email not provided' }}</span></div></div>
+    {% if customer_has_whatsapp_consent %}<p class="alert alert-success mt-3 mb-0" role="status">WhatsApp bill updates are enabled for this customer.</p>{% if not customer_has_valid_whatsapp_phone %}<p class="form-text mt-2 mb-0">WhatsApp bill updates are unavailable because this customer has no valid WhatsApp number.</p>{% endif %}
+    {% elif customer_has_valid_whatsapp_phone %}<div class="form-check mt-3"><label class="form-check-label" for="id_request_whatsapp_consent">{{ form.request_whatsapp_consent }} {{ form.request_whatsapp_consent.label }}</label><p class="form-text mb-0">{{ form.request_whatsapp_consent.help_text }}</p>{% for error in form.request_whatsapp_consent.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}</div>
+    {% else %}<p class="form-text mt-3 mb-0">WhatsApp bill updates are unavailable because this customer has no valid WhatsApp number.</p>{% endif %}
+  </section>
+
     {% if not has_active_coin_rule %}<div class="alert alert-warning">Coin earning rule is not configured for this shop. Please configure a Coin Rule before creating the bill.</div>{% endif %}
     {% for error in form.non_field_errors %}<div class="alert alert-danger">{{ error }}</div>{% endfor %}
 

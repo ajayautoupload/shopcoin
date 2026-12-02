@@ -5,11 +5,19 @@ from django.forms import formset_factory
 
 from shops.models import Product
 from wallet.models import CoinRedemption
+from notifications.whatsapp import is_valid_whatsapp_phone
 from .models import Bill
 
 
 class BillDetailsForm(forms.Form):
     idempotency_key = forms.UUIDField(widget=forms.HiddenInput)
+    request_whatsapp_consent = forms.BooleanField(
+        required=False,
+        initial=False,
+        label='Customer agrees to receive bill updates on WhatsApp',
+        help_text='Ask the customer first. This allows ShopCoin to send bill and transaction updates to this number.',
+        widget=forms.CheckboxInput(attrs={'class': 'form-check-input'}),
+    )
     payment_received = forms.DecimalField(
         label='Payment received (₹)', required=False, initial=Decimal('0.00'), min_value=Decimal('0.00'),
         max_digits=12, decimal_places=2,
@@ -28,6 +36,12 @@ class BillDetailsForm(forms.Form):
 
     def __init__(self, *args, shop, customer, available_redemption_coins=0, allow_redemption_apply=False, **kwargs):
         super().__init__(*args, **kwargs)
+        self.customer_has_whatsapp_consent = bool(customer.whatsapp_consent)
+        self.customer_has_valid_whatsapp_phone = is_valid_whatsapp_phone(customer.phone)
+        if self.customer_has_whatsapp_consent:
+            self.fields.pop('request_whatsapp_consent')
+        elif not self.customer_has_valid_whatsapp_phone:
+            self.fields['request_whatsapp_consent'].disabled = True
         if available_redemption_coins:
             self.fields['redemption_coins'].max_value = available_redemption_coins
             self.fields['redemption_coins'].widget.attrs['max'] = available_redemption_coins

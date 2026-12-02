@@ -401,6 +401,7 @@ def create_bill_for_customer(request, customer_id):
                         payment_received=form.cleaned_data.get('payment_received'),
                         redemption_to_apply=form.cleaned_data.get('redemption_to_apply'),
                         redemption_coins=form.cleaned_data.get('redemption_coins') or 0,
+                        grant_whatsapp_consent=form.cleaned_data.get('request_whatsapp_consent') is True,
                     )
                 except IntegrityError:
                     bill = Bill.objects.filter(
@@ -429,6 +430,8 @@ def create_bill_for_customer(request, customer_id):
         'has_active_coin_rule': has_active_coin_rule, 'has_previous_bill': has_previous_bill,
         'coin_summary': coin_summary, 'available_redemption_coins': available_redemption_coins,
         'can_apply_redemption': can_apply_redemption,
+        'customer_has_whatsapp_consent': form.customer_has_whatsapp_consent,
+        'customer_has_valid_whatsapp_phone': form.customer_has_valid_whatsapp_phone,
     })
 
 

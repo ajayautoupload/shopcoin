@@ -158,6 +158,115 @@ class BillFlowTests(TestCase):
             items=[{'product': None, 'product_name': 'Bill item', 'quantity': 1, 'unit_price': total}],
         )
 
+    def post_bill_form(self, *, customer=None, key=None, consent=False):
+        customer = customer or self.customer
+        payload = {
+            'idempotency_key': str(key or uuid4()), 'discount': '0.00',
+            'payment_received': '1800.00',
+            'items-TOTAL_FORMS': '1', 'items-INITIAL_FORMS': '0',
+            'items-MIN_NUM_FORMS': '1', 'items-MAX_NUM_FORMS': '40',
+            'items-0-product': '', 'items-0-product_name': 'Shirt',
+            'items-0-quantity': '1', 'items-0-unit_price': '1800.00',
+            'items-0-DELETE': '',
+        }
+        if consent:
+            payload['request_whatsapp_consent'] = 'on'
+        self.client.force_login(self.owner)
+        return self.client.post(reverse('shops:create_bill_for_customer', args=[customer.pk]), payload)
+
+    @override_settings(WHATSAPP_BILL_TEMPLATE_NAME='shopcoin_bill_notice')
+    def test_shopkeeper_bill_checkbox_records_consent_and_queues_only_that_customer(self):
+        second_user = User.objects.create_user('second-consented-customer', password='StrongPass!482')
+        UserProfile.objects.create(user=second_user, role=UserProfile.Role.CUSTOMER)
+        second_customer = CustomerProfile.objects.create(
+            user=second_user, connected_shop=self.shop, phone='9876500098', whatsapp_consent=True,
+            whatsapp_consent_at=timezone.now(), whatsapp_consent_source='customer_profile',
+        )
+        self.client.force_login(self.owner)
+        page = self.client.get(reverse('shops:create_bill_for_customer', args=[self.customer.pk]))
+        self.assertEqual(page.status_code, 200)
+        self.assertIn('request_whatsapp_consent', page.context['form'].fields)
+        self.assertFalse(page.context['form'].fields['request_whatsapp_consent'].initial)
+        response = self.post_bill_form(consent=True)
+        self.assertEqual(response.status_code, 302)
+        bill = Bill.objects.get(customer=self.customer)
+        self.customer.refresh_from_db()
+        self.assertTrue(self.customer.whatsapp_consent)
+        self.assertIsNotNone(self.customer.whatsapp_consent_at)
+        self.assertEqual(self.customer.whatsapp_consent_source, 'shopkeeper_billing_checkbox')
+        messages = WhatsAppMessage.objects.filter(notification_type='BILL_CREATED')
+        self.assertEqual(messages.count(), 1)
+        self.assertEqual(messages.get().customer_id, bill.customer_id)
+        self.assertNotEqual(messages.get().customer_id, second_customer.pk)
+        self.assertEqual(messages.get().bill_id, bill.pk)
+
+    @override_settings(WHATSAPP_BILL_TEMPLATE_NAME='shopcoin_bill_notice')
+    def test_unchecked_shopkeeper_consent_keeps_bill_and_does_not_queue(self):
+        response = self.post_bill_form(consent=False)
+        self.assertEqual(response.status_code, 302)
+        self.customer.refresh_from_db()
+        self.assertFalse(self.customer.whatsapp_consent)
+        self.assertIsNone(self.customer.whatsapp_consent_at)
+        self.assertEqual(self.customer.whatsapp_consent_source, '')
+        self.assertEqual(Bill.objects.filter(customer=self.customer).count(), 1)
+        self.assertFalse(WhatsAppMessage.objects.exists())
+
+    @override_settings(WHATSAPP_BILL_TEMPLATE_NAME='shopcoin_bill_notice')
+    def test_existing_customer_consent_needs_no_checkbox_for_bill_notification(self):
+        consent_at = timezone.now()
+        self.customer.whatsapp_consent = True
+        self.customer.whatsapp_consent_at = consent_at
+        self.customer.whatsapp_consent_source = 'customer_profile'
+        self.customer.save(update_fields=('whatsapp_consent', 'whatsapp_consent_at', 'whatsapp_consent_source'))
+        self.client.force_login(self.owner)
+        page = self.client.get(reverse('shops:create_bill_for_customer', args=[self.customer.pk]))
+        self.assertNotIn('request_whatsapp_consent', page.context['form'].fields)
+        self.assertContains(page, 'WhatsApp bill updates are enabled for this customer.')
+        response = self.post_bill_form(consent=False)
+        self.assertEqual(response.status_code, 302)
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.whatsapp_consent_at, consent_at)
+        self.assertEqual(self.customer.whatsapp_consent_source, 'customer_profile')
+        self.assertEqual(WhatsAppMessage.objects.filter(customer=self.customer, notification_type='BILL_CREATED').count(), 1)
+
+    def test_failed_bill_does_not_save_shopkeeper_collected_consent(self):
+        CoinRule.objects.filter(shop=self.shop, purchase_amount='10000.00').update(is_active=False)
+        response = self.post_bill_form(consent=True)
+        self.assertEqual(response.status_code, 200)
+        self.customer.refresh_from_db()
+        self.assertFalse(self.customer.whatsapp_consent)
+        self.assertIsNone(self.customer.whatsapp_consent_at)
+        self.assertEqual(self.customer.whatsapp_consent_source, '')
+        self.assertFalse(Bill.objects.exists())
+        self.assertFalse(WhatsAppMessage.objects.exists())
+
+    @override_settings(WHATSAPP_BILL_TEMPLATE_NAME='shopcoin_bill_notice')
+    def test_bill_checkbox_cannot_grant_consent_or_queue_without_valid_whatsapp_phone(self):
+        self.customer.phone = ''
+        self.customer.save(update_fields=('phone',))
+        self.client.force_login(self.owner)
+        page = self.client.get(reverse('shops:create_bill_for_customer', args=[self.customer.pk]))
+        self.assertFalse(page.context['form'].customer_has_valid_whatsapp_phone)
+        self.assertNotContains(page, 'name="request_whatsapp_consent"')
+        response = self.post_bill_form(consent=True)
+        self.assertEqual(response.status_code, 302)
+        self.customer.refresh_from_db()
+        self.assertFalse(self.customer.whatsapp_consent)
+        self.assertFalse(WhatsAppMessage.objects.exists())
+
+    @override_settings(WHATSAPP_BILL_TEMPLATE_NAME='shopcoin_bill_notice')
+    def test_repeated_checked_bill_submission_does_not_duplicate_consent_or_outbox(self):
+        key = uuid4()
+        first = self.post_bill_form(key=key, consent=True)
+        self.assertEqual(first.status_code, 302)
+        consent_at = CustomerProfile.objects.get(pk=self.customer.pk).whatsapp_consent_at
+        second = self.post_bill_form(key=key, consent=True)
+        self.assertEqual(second.status_code, 302)
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.whatsapp_consent_at, consent_at)
+        self.assertEqual(Bill.objects.filter(customer=self.customer).count(), 1)
+        self.assertEqual(WhatsAppMessage.objects.filter(customer=self.customer, notification_type='BILL_CREATED').count(), 1)
+
     @override_settings(WHATSAPP_BILL_TEMPLATE_NAME='shopcoin_bill_notice')
     def test_bill_with_explicit_whatsapp_consent_persists_outbox_without_web_request_dispatch(self):
         from unittest.mock import patch
@@ -215,6 +324,7 @@ class BillFlowTests(TestCase):
         self.assertIsNone(self.customer.whatsapp_consent_at)
         self.assertEqual(self.customer.whatsapp_consent_source, '')
 
+    @override_settings(WHATSAPP_BILL_TEMPLATE_NAME='')
     def test_missing_template_configuration_records_unsent_bill_notification(self):
         self.customer.whatsapp_consent = True
         self.customer.save(update_fields=('whatsapp_consent',))
