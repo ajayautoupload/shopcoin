@@ -278,8 +278,8 @@ def create_bill(*, shopkeeper, shop, customer_id, idempotency_key, discount, ite
         customer.save(update_fields=(
             'whatsapp_consent', 'whatsapp_consent_at', 'whatsapp_consent_source', 'updated_at',
         ))
-    # Outbox persistence is best-effort and isolated by a savepoint. The actual
-    # provider call is registered by the notifier for after this bill commits.
+    # Outbox persistence is best-effort and isolated by a savepoint. The bill
+    # notifier reserves the row here and sends it synchronously after commit.
     try:
         with transaction.atomic():
             from notifications.whatsapp import queue_bill_whatsapp_notification

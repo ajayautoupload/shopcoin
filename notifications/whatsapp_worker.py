@@ -37,7 +37,7 @@ def mark_worker_stopped(*, now=None):
 
 
 def recover_stale_sending(*, now=None):
-    """Quarantine expired leases; never blindly resend an ambiguous attempt."""
+    """Recover unstarted leases; quarantine attempts with ambiguous outcomes."""
     now = now or timezone.now()
     stale_seconds = max(30, int(getattr(settings, 'WHATSAPP_STALE_SENDING_SECONDS', 300)))
     cutoff = now - timedelta(seconds=stale_seconds)
@@ -52,22 +52,38 @@ def recover_stale_sending(*, now=None):
         stale_ids = list(stale.values_list('pk', flat=True))
         if not stale_ids:
             return 0
-        updated = stale.filter(status=WhatsAppMessage.Status.SENDING).update(
-            status=WhatsAppMessage.Status.FAILED,
-            failed_at=now,
-            status_updated_at=now,
-            next_retry_at=None,
-            error_code='WORKER_INTERRUPTED_AMBIGUOUS',
-            error_details=detail,
-        )
-        WhatsAppMessageAttempt.objects.filter(
-            message_id__in=stale_ids, outcome=WhatsAppMessageAttempt.Outcome.SENDING,
-        ).update(
-            outcome=WhatsAppMessageAttempt.Outcome.FAILED,
-            error_code='WORKER_INTERRUPTED_AMBIGUOUS',
-            error_details=detail, completed_at=now,
-        )
-        return updated
+        sending_attempt_ids = set(WhatsAppMessageAttempt.objects.filter(
+            message_id__in=stale_ids,
+            outcome=WhatsAppMessageAttempt.Outcome.SENDING,
+        ).values_list('message_id', flat=True))
+        unstarted_ids = set(stale_ids) - sending_attempt_ids
+        recovered = 0
+        if unstarted_ids:
+            recovered += stale.filter(pk__in=unstarted_ids).update(
+                status=WhatsAppMessage.Status.PENDING,
+                status_updated_at=now,
+                last_attempt_at=None,
+                next_retry_at=None,
+            )
+        ambiguous_ids = stale_ids if not unstarted_ids else sending_attempt_ids
+        updated = 0
+        if ambiguous_ids:
+            updated = stale.filter(pk__in=ambiguous_ids).update(
+                status=WhatsAppMessage.Status.FAILED,
+                failed_at=now,
+                status_updated_at=now,
+                next_retry_at=None,
+                error_code='WORKER_INTERRUPTED_AMBIGUOUS',
+                error_details=detail,
+            )
+            WhatsAppMessageAttempt.objects.filter(
+                message_id__in=ambiguous_ids, outcome=WhatsAppMessageAttempt.Outcome.SENDING,
+            ).update(
+                outcome=WhatsAppMessageAttempt.Outcome.FAILED,
+                error_code='WORKER_INTERRUPTED_AMBIGUOUS',
+                error_details=detail, completed_at=now,
+            )
+        return recovered + updated
 
 
 def claim_outbox_batch(*, batch_size=None, now=None):

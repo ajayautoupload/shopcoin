@@ -17,7 +17,7 @@ from shops.models import Product, Shop
 from transactions.models import Bill, BillEditHistory, BillPayment, Credit, CreditPayment
 from transactions.services import create_bill, set_bill_status
 from wallet.models import CoinLedger, CoinRedemption, CoinRedemptionRequest, CoinRule, CoinValue, Wallet
-from notifications.models import InAppNotification, WhatsAppMessage
+from notifications.models import InAppNotification, WhatsAppMessage, WhatsAppMessageAttempt
 from wallet.services import get_customer_coin_summary, get_coin_rule_for_balance
 
 User = get_user_model()
@@ -202,7 +202,10 @@ class BillFlowTests(TestCase):
 
     @override_settings(WHATSAPP_BILL_TEMPLATE_NAME='shopcoin_bill_notice')
     def test_unchecked_shopkeeper_consent_keeps_bill_and_does_not_queue(self):
-        response = self.post_bill_form(consent=False)
+        from unittest.mock import patch
+        with patch('notifications.whatsapp.requests.post') as post:
+            response = self.post_bill_form(consent=False)
+            post.assert_not_called()
         self.assertEqual(response.status_code, 302)
         self.customer.refresh_from_db()
         self.assertFalse(self.customer.whatsapp_consent)
@@ -242,13 +245,16 @@ class BillFlowTests(TestCase):
 
     @override_settings(WHATSAPP_BILL_TEMPLATE_NAME='shopcoin_bill_notice')
     def test_bill_checkbox_cannot_grant_consent_or_queue_without_valid_whatsapp_phone(self):
+        from unittest.mock import patch
         self.customer.phone = ''
         self.customer.save(update_fields=('phone',))
         self.client.force_login(self.owner)
         page = self.client.get(reverse('shops:create_bill_for_customer', args=[self.customer.pk]))
         self.assertFalse(page.context['form'].customer_has_valid_whatsapp_phone)
         self.assertNotContains(page, 'name="request_whatsapp_consent"')
-        response = self.post_bill_form(consent=True)
+        with patch('notifications.whatsapp.requests.post') as post:
+            response = self.post_bill_form(consent=True)
+            post.assert_not_called()
         self.assertEqual(response.status_code, 302)
         self.customer.refresh_from_db()
         self.assertFalse(self.customer.whatsapp_consent)
@@ -267,26 +273,122 @@ class BillFlowTests(TestCase):
         self.assertEqual(Bill.objects.filter(customer=self.customer).count(), 1)
         self.assertEqual(WhatsAppMessage.objects.filter(customer=self.customer, notification_type='BILL_CREATED').count(), 1)
 
-    @override_settings(WHATSAPP_BILL_TEMPLATE_NAME='shopcoin_bill_notice')
-    def test_bill_with_explicit_whatsapp_consent_persists_outbox_without_web_request_dispatch(self):
+    @override_settings(
+        WHATSAPP_BILL_TEMPLATE_NAME='shopcoin_bill_notice',
+        WHATSAPP_ACCESS_TOKEN='test-access-token',
+        WHATSAPP_PHONE_NUMBER_ID='1234567890',
+    )
+    def test_bill_with_explicit_whatsapp_consent_sends_after_commit_in_same_request(self):
+        from unittest.mock import Mock, patch
+        provider_response = Mock(status_code=200, headers={})
+        provider_response.json.return_value = {'messages': [{'id': 'wamid.direct-bill'}]}
+        with patch('notifications.whatsapp.requests.post', return_value=provider_response) as post:
+            with self.captureOnCommitCallbacks(execute=True) as callbacks:
+                response = self.post_bill_form(consent=True)
+                self.assertEqual(response.status_code, 302)
+                bill = Bill.objects.get(customer=self.customer)
+                message = WhatsAppMessage.objects.get(bill=bill, notification_type='BILL_CREATED')
+                self.assertEqual(message.status, WhatsAppMessage.Status.SENDING)
+                self.assertEqual(message.template_name, 'shopcoin_bill_notice')
+                self.assertEqual(message.template_parameters, ['bill-customer', 'Bill Shop', bill.bill_number, '1800.00'])
+                self.assertEqual(message.shop, self.shop)
+                self.assertEqual(message.customer, self.customer)
+                self.customer.refresh_from_db()
+                self.assertEqual(self.customer.whatsapp_consent_source, 'shopkeeper_billing_checkbox')
+                post.assert_not_called()
+            self.assertEqual(len(callbacks), 1)
+            post.assert_called_once()
+        message.refresh_from_db()
+        self.assertEqual(message.status, WhatsAppMessage.Status.SENT)
+        self.assertEqual(message.provider_message_id, 'wamid.direct-bill')
+        self.assertTrue(InAppNotification.objects.filter(user=self.customer_user, event_key=f'bill-purchase-thank-you:{bill.pk}').exists())
+
+    @override_settings(
+        WHATSAPP_BILL_TEMPLATE_NAME='shopcoin_bill_notice',
+        WHATSAPP_ACCESS_TOKEN='test-access-token',
+        WHATSAPP_PHONE_NUMBER_ID='1234567890',
+    )
+    def test_bill_transaction_rollback_does_not_call_whatsapp_sender(self):
         from unittest.mock import patch
         self.customer.whatsapp_consent = True
-        self.customer.whatsapp_consent_at = timezone.now()
-        self.customer.whatsapp_consent_source = 'test'
-        self.customer.save(update_fields=('whatsapp_consent', 'whatsapp_consent_at', 'whatsapp_consent_source'))
-        with patch('notifications.whatsapp.dispatch_queued_template_message') as dispatch:
-            with self.captureOnCommitCallbacks(execute=False) as callbacks:
+        self.customer.save(update_fields=('whatsapp_consent',))
+        with patch('notifications.whatsapp.requests.post') as post:
+            with self.captureOnCommitCallbacks(execute=True) as callbacks:
+                try:
+                    with transaction.atomic():
+                        self.create()
+                        raise RuntimeError('force enclosing transaction rollback')
+                except RuntimeError:
+                    pass
+            self.assertEqual(callbacks, [])
+            post.assert_not_called()
+        self.assertFalse(Bill.objects.exists())
+        self.assertFalse(WhatsAppMessage.objects.exists())
+
+    @override_settings(
+        WHATSAPP_BILL_TEMPLATE_NAME='shopcoin_bill_notice',
+        WHATSAPP_ACCESS_TOKEN='test-access-token',
+        WHATSAPP_PHONE_NUMBER_ID='1234567890',
+    )
+    def test_meta_failure_does_not_rollback_bill_and_is_logged_safely(self):
+        from unittest.mock import Mock, patch
+        self.customer.whatsapp_consent = True
+        self.customer.save(update_fields=('whatsapp_consent',))
+        provider_response = Mock(status_code=503, headers={})
+        provider_response.json.return_value = {'error': {'message': 'Temporary provider failure'}}
+        with patch('notifications.whatsapp.requests.post', return_value=provider_response) as post:
+            with self.captureOnCommitCallbacks(execute=True):
                 bill, created = self.create()
             self.assertTrue(created)
+            post.assert_called_once()
+        self.assertTrue(Bill.objects.filter(pk=bill.pk).exists())
+        message = WhatsAppMessage.objects.get(bill=bill, notification_type='BILL_CREATED')
+        self.assertEqual(message.status, WhatsAppMessage.Status.FAILED)
+        self.assertIsNotNone(message.next_retry_at)
+
+    @override_settings(
+        WHATSAPP_BILL_TEMPLATE_NAME='shopcoin_bill_notice',
+        WHATSAPP_ACCESS_TOKEN='test-access-token',
+        WHATSAPP_PHONE_NUMBER_ID='1234567890',
+    )
+    def test_ambiguous_timeout_keeps_bill_and_worker_does_not_resend(self):
+        import requests
+        from django.core.management import call_command
+        from io import StringIO
+        from unittest.mock import patch
+        self.customer.whatsapp_consent = True
+        self.customer.save(update_fields=('whatsapp_consent',))
+        with patch('notifications.whatsapp.requests.post', side_effect=requests.ReadTimeout()) as post:
+            with self.captureOnCommitCallbacks(execute=True):
+                bill, created = self.create()
+            self.assertTrue(created)
+            self.assertTrue(Bill.objects.filter(pk=bill.pk).exists())
             message = WhatsAppMessage.objects.get(bill=bill, notification_type='BILL_CREATED')
-            self.assertEqual(message.status, WhatsAppMessage.Status.PENDING)
-            self.assertEqual(message.template_name, 'shopcoin_bill_notice')
-            self.assertEqual(message.template_parameters, ['bill-customer', 'Bill Shop', bill.bill_number, '1800.00'])
-            self.assertEqual(message.shop, self.shop)
-            self.assertEqual(message.customer, self.customer)
-            self.assertEqual(len(callbacks), 0)
-            dispatch.assert_not_called()
-        self.assertTrue(InAppNotification.objects.filter(user=self.customer_user, event_key=f'bill-purchase-thank-you:{bill.pk}').exists())
+            self.assertEqual(message.status, WhatsAppMessage.Status.FAILED)
+            self.assertEqual(message.error_code, 'AMBIGUOUS_TIMEOUT')
+            self.assertIsNone(message.next_retry_at)
+            call_command('process_whatsapp_outbox', '--once', stdout=StringIO())
+            post.assert_called_once()
+
+    @override_settings(
+        WHATSAPP_BILL_TEMPLATE_NAME='shopcoin_bill_notice',
+        WHATSAPP_ACCESS_TOKEN='test-access-token',
+        WHATSAPP_PHONE_NUMBER_ID='1234567890',
+    )
+    def test_worker_does_not_duplicate_successfully_direct_sent_bill_notification(self):
+        from django.core.management import call_command
+        from io import StringIO
+        from unittest.mock import Mock, patch
+        self.customer.whatsapp_consent = True
+        self.customer.save(update_fields=('whatsapp_consent',))
+        provider_response = Mock(status_code=200, headers={})
+        provider_response.json.return_value = {'messages': [{'id': 'wamid.direct-once'}]}
+        with patch('notifications.whatsapp.requests.post', return_value=provider_response) as post:
+            with self.captureOnCommitCallbacks(execute=True):
+                bill, _ = self.create()
+            call_command('process_whatsapp_outbox', '--once', stdout=StringIO())
+            self.assertEqual(WhatsAppMessage.objects.get(bill=bill).status, WhatsAppMessage.Status.SENT)
+            post.assert_called_once()
 
     @override_settings(WHATSAPP_BILL_TEMPLATE_NAME='shopcoin_bill_notice')
     def test_bill_without_whatsapp_consent_or_phone_does_not_queue(self):

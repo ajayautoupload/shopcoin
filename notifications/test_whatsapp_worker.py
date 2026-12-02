@@ -15,7 +15,7 @@ from django.utils import timezone
 
 from accounts.models import CustomerProfile
 from shops.models import Shop
-from .models import WhatsAppMessage
+from .models import WhatsAppMessage, WhatsAppMessageAttempt
 from .whatsapp import queue_template_message
 from .whatsapp_worker import claim_outbox_batch, recover_stale_sending
 
@@ -121,6 +121,10 @@ class WhatsAppWorkerTests(TestCase):
         self.message.status = WhatsAppMessage.Status.SENDING
         self.message.last_attempt_at = timezone.now() - timedelta(minutes=5)
         self.message.save(update_fields=('status', 'last_attempt_at'))
+        WhatsAppMessageAttempt.objects.create(
+            message=self.message, attempt_number=1,
+            outcome=WhatsAppMessageAttempt.Outcome.SENDING,
+        )
         self.assertEqual(recover_stale_sending(), 1)
         self.message.refresh_from_db()
         self.assertEqual(self.message.status, WhatsAppMessage.Status.FAILED)
@@ -129,6 +133,22 @@ class WhatsAppWorkerTests(TestCase):
         with patch('notifications.whatsapp.requests.post') as post:
             call_command('process_whatsapp_outbox', '--once', stdout=StringIO())
             post.assert_not_called()
+
+    @patch('notifications.whatsapp.requests.post')
+    def test_stale_reserved_message_without_attempt_returns_to_worker_queue(self, post):
+        post.return_value = self.response()
+        self.message.status = WhatsAppMessage.Status.SENDING
+        self.message.status_updated_at = timezone.now() - timedelta(minutes=5)
+        self.message.last_attempt_at = timezone.now() - timedelta(minutes=5)
+        self.message.save(update_fields=('status', 'status_updated_at', 'last_attempt_at'))
+        self.assertEqual(recover_stale_sending(), 1)
+        self.message.refresh_from_db()
+        self.assertEqual(self.message.status, WhatsAppMessage.Status.PENDING)
+        self.assertIsNone(self.message.last_attempt_at)
+        call_command('process_whatsapp_outbox', '--once', stdout=StringIO())
+        self.message.refresh_from_db()
+        self.assertEqual(self.message.status, WhatsAppMessage.Status.SENT)
+        post.assert_called_once()
 
     @patch('notifications.whatsapp.requests.post')
     def test_delivered_and_read_messages_are_never_resent(self, post):

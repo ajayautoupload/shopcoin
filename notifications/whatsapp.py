@@ -518,8 +518,29 @@ def dispatch_queued_template_message(message_id, *, already_claimed=False):
     )
 
 
+def _send_bill_notification_after_commit(message_id):
+    """Send a reserved bill outbox record without making the bill fail."""
+    try:
+        dispatch_queued_template_message(message_id, already_claimed=True)
+    except WhatsAppSendError as error:
+        # The sender has already persisted the attempt and its retry/manual
+        # review state. Keep provider details and credentials out of logs.
+        logger.warning(
+            'Direct WhatsApp bill notification failed (message_id=%s, kind=%s)',
+            message_id, error.code,
+        )
+    except Exception as error:
+        # The database commit has already happened; unexpected delivery errors
+        # must not turn the successful bill response into a server error.
+        logger.error(
+            'Direct WhatsApp bill notification failed unexpectedly '
+            '(message_id=%s, error_type=%s)',
+            message_id, type(error).__name__,
+        )
+
+
 def queue_bill_whatsapp_notification(*, bill):
-    """Persist an opted-in customer's bill template for the independent worker."""
+    """Persist and schedule the opted-in customer's bill template after commit."""
     customer = bill.customer
     if not customer.whatsapp_consent or not customer.phone:
         return None
@@ -567,4 +588,20 @@ def queue_bill_whatsapp_notification(*, bill):
         customer=customer, shop=bill.shop, bill=bill,
         notification_type='BILL_CREATED',
     )
+    if message.status == WhatsAppMessage.Status.PENDING:
+        now = timezone.now()
+        # Reserve the row before the transaction commits. This prevents a
+        # polling worker from winning the claim before the request callback.
+        claimed = WhatsAppMessage.objects.filter(
+            pk=message.pk, status=WhatsAppMessage.Status.PENDING,
+        ).update(
+            status=WhatsAppMessage.Status.SENDING,
+            status_updated_at=now,
+            last_attempt_at=now,
+        )
+        if claimed:
+            transaction.on_commit(
+                lambda message_id=message.pk: _send_bill_notification_after_commit(message_id)
+            )
+            message.status = WhatsAppMessage.Status.SENDING
     return message
