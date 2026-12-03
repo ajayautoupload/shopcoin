@@ -93,6 +93,30 @@ class WhatsAppSenderTests(TestCase):
         self.assertEqual(message.provider_response['access_token'], '[REDACTED]')
 
     @patch('notifications.whatsapp.requests.post')
+    def test_meta_error_diagnostics_are_logged_without_phone_or_template_parameters(self, post):
+        post.return_value = self.api_response(400, {
+            'error': {
+                'message': 'Rejected Ajay at +919876543210 for bill SC-1001',
+                'type': 'OAuthException',
+                'code': 10,
+                'error_subcode': 1234,
+                'fbtrace_id': 'FTraceDiagnostic123',
+            },
+        })
+        with self.assertLogs('notifications.whatsapp', level='WARNING') as captured:
+            with self.assertRaises(WhatsAppSendError):
+                send_template_message(**self.kwargs)
+
+        log_output = '\n'.join(captured.output)
+        self.assertIn('Rejected [REDACTED] at [REDACTED_PHONE] for bill [REDACTED]', log_output)
+        self.assertIn('meta_type=OAuthException', log_output)
+        self.assertIn('meta_code=10', log_output)
+        self.assertIn('meta_error_subcode=1234', log_output)
+        self.assertIn('meta_fbtrace_id=FTraceDiagnostic123', log_output)
+        for sensitive in ('test-access-token', 'test-meta-secret', '+919876543210', 'Ajay', 'SC-1001', '2500'):
+            self.assertNotIn(sensitive, log_output)
+
+    @patch('notifications.whatsapp.requests.post')
     def test_invalid_credentials_are_reported_without_exposing_token(self, post):
         post.return_value = self.api_response(401, {
             'error': {'message': 'Invalid OAuth access token.', 'type': 'OAuthException', 'code': 190},

@@ -66,6 +66,24 @@ def _safe_response(value, secrets):
     return str(value)[:4000]
 
 
+def _safe_meta_log_value(value, *, secrets=(), recipient_phone=None, parameters=(), redact_message=False):
+    if value is None:
+        return None
+    text = str(value)
+    sensitive_values = [*secrets, recipient_phone]
+    if recipient_phone:
+        sensitive_values.append(f'+{recipient_phone.lstrip("+")}')
+    if redact_message:
+        sensitive_values.extend(parameters)
+        # Meta diagnostics can echo a recipient number even when it is not an
+        # exact string match (for example, with formatting or a country code).
+        text = re.sub(r'(?<![A-Za-z0-9])\+?\d[\d\s().-]{6,}\d(?![A-Za-z0-9])', '[REDACTED_PHONE]', text)
+    for sensitive in sensitive_values:
+        if sensitive is not None and str(sensitive):
+            text = text.replace(str(sensitive), '[REDACTED]')
+    return text[:1000]
+
+
 def _normalize_phone(phone):
     value = str(phone or '').strip()
     if not PHONE_PATTERN.fullmatch(value):
@@ -164,7 +182,11 @@ def _retry_after_seconds(value):
             return None
 
 
-def _mark_failed(message, *, code, detail, provider_response=None, http_status=None, meta_code=None, retry_after=None):
+def _mark_failed(
+    message, *, code, detail, provider_response=None, http_status=None,
+    meta_code=None, retry_after=None, meta_message=None, meta_type=None,
+    meta_error_subcode=None, meta_fbtrace_id=None,
+):
     now = timezone.now()
     # A webhook may have delivered/read the message while the API response was
     # in flight. Never overwrite that more authoritative terminal state.
@@ -203,8 +225,10 @@ def _mark_failed(message, *, code, detail, provider_response=None, http_status=N
         'provider_response', 'retry_count', 'next_retry_at', 'updated_at',
     ))
     logger.warning(
-        'WhatsApp template send failed (kind=%s, http_status=%s, meta_code=%s)',
-        code, http_status, meta_code,
+        'WhatsApp template send failed (kind=%s, http_status=%s, meta_message=%s, '
+        'meta_type=%s, meta_code=%s, meta_error_subcode=%s, meta_fbtrace_id=%s)',
+        code, http_status, meta_message, meta_type, meta_code,
+        meta_error_subcode, meta_fbtrace_id,
     )
     return message
 
@@ -432,13 +456,33 @@ def send_template_message(
         if not isinstance(error, dict):
             error = {}
         meta_code = error.get('code')
+        app_secret = getattr(settings, 'META_APP_SECRET', '')
+        log_secrets = (access_token, app_secret)
+        meta_message = _safe_meta_log_value(
+            error.get('message'), secrets=log_secrets, recipient_phone=phone,
+            parameters=body_parameters, redact_message=True,
+        )
+        meta_type = _safe_meta_log_value(
+            error.get('type'), secrets=log_secrets, recipient_phone=phone,
+            parameters=body_parameters, redact_message=True,
+        )
+        meta_error_subcode = _safe_meta_log_value(
+            error.get('error_subcode'), secrets=log_secrets, recipient_phone=phone,
+            parameters=body_parameters, redact_message=True,
+        )
+        meta_fbtrace_id = _safe_meta_log_value(
+            error.get('fbtrace_id'), secrets=log_secrets, recipient_phone=phone,
+            parameters=body_parameters, redact_message=True,
+        )
         code = 'RATE_LIMITED' if response.status_code == 429 else f'META_{meta_code}' if meta_code is not None else f'HTTP_{response.status_code}'
         detail = str(error.get('message') or 'Meta rejected the WhatsApp template request.')
-        detail = _safe_response(detail, (access_token, getattr(settings, 'META_APP_SECRET', '')))
+        detail = _safe_response(detail, log_secrets)
         message = _mark_failed(
             message, code=code, detail=detail, provider_response=safe_response,
             http_status=response.status_code, meta_code=meta_code,
             retry_after=getattr(response, 'headers', {}).get('Retry-After'),
+            meta_message=meta_message, meta_type=meta_type,
+            meta_error_subcode=meta_error_subcode, meta_fbtrace_id=meta_fbtrace_id,
         )
         _finish_send_attempt(attempt, message=message, failed=True)
         raise WhatsAppSendError(code, detail, message)
