@@ -11,8 +11,11 @@ class MobileOrUsernameBackend(ModelBackend):
         """Customer-only credential check used by the dedicated customer login."""
         if not mobile or password is None:
             return None
+        digits = str(mobile).strip().lstrip('+')
+        local = digits[2:] if digits.startswith('91') and len(digits) == 12 else digits
+        candidates = {str(mobile).strip(), digits, f'+{digits}', local, f'+91{local}', f'91{local}'}
         customer = CustomerProfile.objects.select_related('user', 'user__profile').filter(
-            phone=mobile, is_deleted=False, user__is_active=True,
+            phone__in=candidates, is_deleted=False, user__is_active=True,
             user__profile__role=UserProfile.Role.CUSTOMER,
             user__profile__is_deleted=False,
         ).first()

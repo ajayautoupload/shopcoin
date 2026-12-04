@@ -58,10 +58,21 @@ class BillDetailsForm(forms.Form):
 
 
 class BillEditForm(forms.Form):
+    REASON_SUGGESTIONS = (
+        ('Product changed', 'Product changed'), ('Product quantity corrected', 'Product quantity corrected'),
+        ('Product price corrected', 'Product price corrected'), ('Discount updated', 'Discount updated'),
+        ('Tax/GST corrected', 'Tax/GST corrected'), ('Customer details corrected', 'Customer details corrected'),
+        ('Bill amount corrected', 'Bill amount corrected'), ('Product added', 'Product added'),
+        ('Product removed', 'Product removed'), ('Payment details updated', 'Payment details updated'),
+        ('Billing mistake corrected', 'Billing mistake corrected'), ('Stock entry corrected', 'Stock entry corrected'),
+        ('Product returned', 'Product returned'), ('Duplicate item removed', 'Duplicate item removed'),
+        ('Other reason', 'Other reason'),
+    )
     reason = forms.CharField(
         required=True, max_length=500, label='Edit reason',
-        widget=forms.Textarea(attrs={'class': 'form-control', 'rows': 3, 'maxlength': '500'}),
+        widget=forms.TextInput(attrs={'class': 'form-control', 'list': 'bill-edit-reasons', 'maxlength': '500', 'placeholder': 'Choose a reason or enter a custom reason'}),
     )
+    custom_reason = forms.CharField(required=False, max_length=500, label='Custom reason', widget=forms.TextInput(attrs={'class': 'form-control', 'maxlength': '500', 'placeholder': 'Enter the specific reason'}))
     discount_mode = forms.ChoiceField(
         required=False, choices=(('fixed', 'Fixed amount'), ('percent', 'Percentage')),
         initial='fixed', widget=forms.Select(attrs={'class': 'form-select'}),
@@ -80,6 +91,17 @@ class BillEditForm(forms.Form):
     def __init__(self, *args, bill_total=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.bill_total = Decimal(bill_total) if bill_total is not None else None
+
+    def clean_reason(self):
+        reason = self.cleaned_data['reason'].strip()
+        custom_reason = (self.data.get('custom_reason') or '').strip()
+        if reason == 'Other reason':
+            if not custom_reason:
+                raise forms.ValidationError('Enter a custom reason when choosing Other reason.')
+            return custom_reason
+        if not reason:
+            raise forms.ValidationError('An edit reason is required.')
+        return reason
 
     def clean_paid_amount(self):
         amount = self.cleaned_data.get('paid_amount')

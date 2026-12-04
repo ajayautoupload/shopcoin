@@ -202,6 +202,11 @@ def _format_bill_snapshot(snapshot, language):
             f"• {item['product_name']} × {item['quantity']} — ₹{item['line_total']}"
             for item in snapshot['items']
         )
+        for redemption in snapshot.get('applied_redemptions', ()):
+            if redemption.get('reversed_by_bill_edit'):
+                lines.append(
+                    f"बिल संपादन पर {redemption['coins_redeemed']} कॉइन (₹{redemption['reward_value']}) ग्राहक के वॉलेट में वापस किए गए।"
+                )
     else:
         lines = [
             f"Subtotal: ₹{snapshot['subtotal']}",
@@ -217,6 +222,11 @@ def _format_bill_snapshot(snapshot, language):
             f"• {item['product_name']} × {item['quantity']} — ₹{item['line_total']}"
             for item in snapshot['items']
         )
+        for redemption in snapshot.get('applied_redemptions', ()):
+            if redemption.get('reversed_by_bill_edit'):
+                lines.append(
+                    f"{redemption['coins_redeemed']} redeemed coins (₹{redemption['reward_value']}) were returned to the customer’s wallet after this bill edit."
+                )
     return '\n'.join(lines)
 
 

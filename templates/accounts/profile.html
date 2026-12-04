@@ -66,7 +66,7 @@
   <span class="eyebrow d-block mt-4">Account settings</span><h1 class="h3 mt-2">Edit profile</h1><p class="text-muted">Update your contact details and preferences.</p>
   <form method="post" enctype="multipart/form-data" novalidate data-loading>{% csrf_token %}
     {% if profile.image %}<div class="mb-3"><span class="form-label d-block">Current profile photo</span><img class="shop-profile-logo" src="{{ profile.image.url }}" alt="Profile photo"></div>{% endif %}
-    {% for field in form %}<div class="mb-3"><label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}{% for error in field.errors %}<div class="invalid-feedback d-block">{{ error }}</div>{% endfor %}</div>{% endfor %}
+    {% for field in form %}<div class="mb-3"><label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>{% if field.name == 'phone' %}{% if field.value|stringformat:'s'|slice:':1' == '+' %}{{ field }}{% else %}<div class="input-group customer-phone-field"><span class="input-group-text" aria-hidden="true">+91</span>{{ field }}</div>{% endif %}{% else %}{{ field }}{% endif %}{% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}{% for error in field.errors %}<div class="invalid-feedback d-block">{{ error }}</div>{% endfor %}</div>{% endfor %}
     {% for error in form.non_field_errors %}<div class="alert alert-danger">{{ error }}</div>{% endfor %}
     <button type="submit" class="btn btn-brand btn-lg w-100">Save changes</button>
   </form>

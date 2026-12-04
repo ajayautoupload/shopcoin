@@ -244,8 +244,9 @@ class ShopCustomerManagementTests(TestCase):
     def test_shopkeeper_creates_hashed_customer_connected_to_own_shop(self):
         response = self.client.post(reverse('shops:customer_create'), self.customer_data())
         self.assertRedirects(response, reverse('shops:customers'))
-        profile = CustomerProfile.objects.get(phone='9876501234')
+        profile = CustomerProfile.objects.get(phone='+919876501234')
         self.assertEqual(profile.connected_shop, self.shop)
+        self.assertEqual(profile.phone, '+919876501234')
         self.assertTrue(profile.user.check_password('StrongPass!482'))
         self.assertNotEqual(profile.user.password, 'StrongPass!482')
         self.assertEqual(profile.user.profile.role, UserProfile.Role.CUSTOMER)
@@ -271,11 +272,23 @@ class ShopCustomerManagementTests(TestCase):
         self.client.force_login(self.other_shop.owner)
         response = self.client.post(reverse('shops:customer_create'), self.customer_data(name='Third Name', email='third@example.com'))
         self.assertContains(response, 'This mobile number is already registered with another shop.')
-        self.assertEqual(CustomerProfile.objects.filter(phone='9876501234', is_deleted=False).count(), 1)
+        self.assertEqual(CustomerProfile.objects.filter(phone='+919876501234', is_deleted=False).count(), 1)
+
+    def test_customer_create_requires_exactly_ten_digits_and_renders_immutable_country_prefix(self):
+        page = self.client.get(reverse('shops:customer_create'))
+        self.assertContains(page, '+91')
+        self.assertContains(page, 'Enter 10-digit mobile number')
+        self.assertContains(page, 'maxlength="10"')
+        for invalid in ('123456789', '12345678901', '12345abcde', '+911234567890'):
+            with self.subTest(phone=invalid):
+                response = self.client.post(reverse('shops:customer_create'), self.customer_data(phone=invalid, email=f'{invalid}@example.com'))
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(response, 'Enter exactly 10 digits.')
+        self.assertEqual(CustomerProfile.objects.count(), 0)
 
     def test_customer_list_shows_own_active_and_deleted_without_password(self):
         self.client.post(reverse('shops:customer_create'), self.customer_data())
-        profile = CustomerProfile.objects.get(phone='9876501234')
+        profile = CustomerProfile.objects.get(phone='+919876501234')
         self.assertContains(self.client.get(reverse('shops:customers')), 'Neha Sharma')
         profile.is_deleted = True
         profile.save(update_fields=('is_deleted',))
@@ -316,7 +329,7 @@ class ShopCustomerManagementTests(TestCase):
 
     def test_business_analytics_uses_only_shop_sales_and_customer_records(self):
         self.client.post(reverse('shops:customer_create'), self.customer_data(phone='9876501240'))
-        customer = CustomerProfile.objects.get(phone='9876501240')
+        customer = CustomerProfile.objects.get(phone='+919876501240')
         today_bill = Bill.objects.create(
             shop=self.shop, customer=customer, created_by=self.owner,
             subtotal='500.00', discount='0.00', total_amount='500.00',
@@ -355,7 +368,7 @@ class ShopCustomerManagementTests(TestCase):
 
     def test_invoice_list_searches_by_bill_number_and_shows_mobile_card_fields(self):
         self.client.post(reverse('shops:customer_create'), self.customer_data())
-        customer = CustomerProfile.objects.get(phone='9876501234')
+        customer = CustomerProfile.objects.get(phone='+919876501234')
         bill = Bill.objects.create(
             shop=self.shop, customer=customer, created_by=self.owner,
             subtotal='1250.00', discount='50.00', total_amount='1200.00',
@@ -372,7 +385,7 @@ class ShopCustomerManagementTests(TestCase):
 
     def test_customer_edit_preserves_wallet_and_history_and_validates_duplicate_phone(self):
         self.client.post(reverse('shops:customer_create'), self.customer_data())
-        customer = CustomerProfile.objects.get(phone='9876501234')
+        customer = CustomerProfile.objects.get(phone='+919876501234')
         wallet = customer.wallet
         wallet.balance = 7
         wallet.save(update_fields=('balance', 'updated_at'))
@@ -388,12 +401,12 @@ class ShopCustomerManagementTests(TestCase):
         self.assertRedirects(response, reverse('shops:customer_detail', args=[customer.pk]))
         customer.refresh_from_db()
         customer.user.refresh_from_db()
-        self.assertEqual((customer.user.get_full_name(), customer.phone, customer.address), ('Neha Singh', '9876501200', '22 New Road'))
+        self.assertEqual((customer.user.get_full_name(), customer.phone, customer.address), ('Neha Singh', '+919876501200', '22 New Road'))
         self.assertEqual(Wallet.objects.get(customer=customer).balance, 7)
         form_data['phone'] = 'invalid'
         response = self.client.post(reverse('shops:customer_edit', args=[customer.pk]), form_data)
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'valid phone number')
+        self.assertContains(response, 'Enter exactly 10 digits.')
         CustomerProfile.objects.create(
             user=User.objects.create_user('duplicate-phone-customer', password='StrongPass!482'),
             connected_shop=self.shop, phone='9876501222',
@@ -403,9 +416,51 @@ class ShopCustomerManagementTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'already used by another active customer')
 
+    def test_customer_edit_rejects_non_ten_digit_values_without_changing_consent_or_history(self):
+        self.client.post(reverse('shops:customer_create'), self.customer_data())
+        customer = CustomerProfile.objects.get(phone='+919876501234')
+        customer.whatsapp_consent = False
+        customer.save(update_fields=('whatsapp_consent', 'updated_at'))
+        payload = {
+            'first_name': 'Neha', 'last_name': 'Sharma', 'email': '', 'phone': '12345678901',
+            'address': '10 Main', 'city': '', 'state': '', 'pincode': '',
+        }
+        response = self.client.post(reverse('shops:customer_edit', args=[customer.pk]), payload)
+        self.assertEqual(response.status_code, 200)
+        customer.refresh_from_db()
+        self.assertEqual(customer.phone, '+919876501234')
+        self.assertFalse(customer.whatsapp_consent)
+        self.assertEqual(customer.edit_history.count() if hasattr(customer, 'edit_history') else 0, 0)
+
+    def test_edit_preserves_an_existing_valid_international_phone_number(self):
+        user = User.objects.create_user('international-customer', password='StrongPass!482')
+        UserProfile.objects.create(user=user, role=UserProfile.Role.CUSTOMER)
+        customer = CustomerProfile.objects.create(
+            user=user, connected_shop=self.shop, phone='+442071838750', address='Old address',
+        )
+        page = self.client.get(reverse('shops:customer_edit', args=[customer.pk]))
+        self.assertContains(page, 'Existing international number')
+        response = self.client.post(reverse('shops:customer_edit', args=[customer.pk]), {
+            'first_name': 'International', 'last_name': 'Customer', 'email': '', 'phone': '+442071838750',
+            'address': 'Updated address', 'city': '', 'state': '', 'pincode': '',
+        })
+        self.assertRedirects(response, reverse('shops:customer_detail', args=[customer.pk]))
+        customer.refresh_from_db()
+        self.assertEqual(customer.phone, '+442071838750')
+        self.assertEqual(customer.address, 'Updated address')
+
+    def test_customer_list_actions_are_in_one_accessible_disclosure(self):
+        self.client.post(reverse('shops:customer_create'), self.customer_data())
+        response = self.client.get(reverse('shops:customers'))
+        self.assertContains(response, 'customer-actions-disclosure')
+        for action in ('View / History', 'Message', 'Edit Customer', 'Delete', 'Create Bill'):
+            with self.subTest(action=action):
+                self.assertContains(response, action)
+        self.assertContains(response, 'fa-chevron-down')
+
     def test_customer_delete_uses_soft_delete_and_keeps_linked_records(self):
         self.client.post(reverse('shops:customer_create'), self.customer_data())
-        customer = CustomerProfile.objects.get(phone='9876501234')
+        customer = CustomerProfile.objects.get(phone='+919876501234')
         bill = Bill.objects.create(
             shop=self.shop, customer=customer, created_by=self.owner,
             subtotal='500.00', discount='0.00', total_amount='500.00',
@@ -422,7 +477,7 @@ class ShopCustomerManagementTests(TestCase):
 
     def test_bill_delete_cancels_unpaid_bill_with_confirmation_but_preserves_record(self):
         self.client.post(reverse('shops:customer_create'), self.customer_data(phone='9876501241'))
-        customer = CustomerProfile.objects.get(phone='9876501241')
+        customer = CustomerProfile.objects.get(phone='+919876501241')
         bill = Bill.objects.create(
             shop=self.shop, customer=customer, created_by=self.owner,
             subtotal='500.00', discount='0.00', total_amount='500.00',
@@ -440,7 +495,7 @@ class ShopCustomerManagementTests(TestCase):
 
     def test_customer_and_bill_management_are_shop_scoped(self):
         self.client.post(reverse('shops:customer_create'), self.customer_data())
-        customer = CustomerProfile.objects.get(phone='9876501234')
+        customer = CustomerProfile.objects.get(phone='+919876501234')
         self.client.force_login(self.other_shop.owner)
         self.assertEqual(self.client.get(reverse('shops:customer_edit', args=[customer.pk])).status_code, 404)
         self.assertEqual(self.client.get(reverse('shops:customer_delete', args=[customer.pk])).status_code, 404)

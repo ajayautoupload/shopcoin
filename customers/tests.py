@@ -289,7 +289,7 @@ class CustomerDeletionAndWalletTests(TestCase):
         self.client.force_login(other_owner)
         response = self.client.post(reverse('shops:customer_create'), {'name': 'New Mira', 'phone': '9000000001', 'email': '', 'password': 'StrongPass!482', 'confirm_password': 'StrongPass!482'})
         self.assertRedirects(response, reverse('shops:customers'))
-        new_profile = CustomerProfile.objects.get(phone='9000000001', is_deleted=False)
+        new_profile = CustomerProfile.objects.get(phone='+919000000001', is_deleted=False)
         self.assertNotEqual(new_profile.pk, self.profile.pk)
         self.assertEqual(new_profile.connected_shop, other_shop)
         self.assertEqual(new_profile.wallet.balance, 0)

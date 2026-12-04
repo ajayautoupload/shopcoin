@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.db.models import Q, Sum
 from django.utils import timezone
-from .models import CoinLedger, CoinRedemption, CoinRedemptionRequest, CoinRule, CoinValue, Wallet, WebsiteEngagement, WebsiteEngagementStats
+from .models import CoinLedger, CoinRedemption, CoinRedemptionAdjustment, CoinRedemptionRequest, CoinRule, CoinValue, Wallet, WebsiteEngagement, WebsiteEngagementStats
 
 
 @admin.register(Wallet)
@@ -67,6 +67,23 @@ class CoinRedemptionAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return request.user.is_superuser
+
+
+@admin.register(CoinRedemptionAdjustment)
+class CoinRedemptionAdjustmentAdmin(admin.ModelAdmin):
+    list_display = ('redemption', 'bill', 'coins_restored', 'reward_value_restored', 'edited_by', 'created_at')
+    list_filter = ('created_at',)
+    search_fields = ('bill__bill_number', 'redemption__customer__phone', 'reason')
+    readonly_fields = tuple(field.name for field in CoinRedemptionAdjustment._meta.fields)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(CoinRedemptionRequest)

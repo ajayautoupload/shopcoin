@@ -105,6 +105,16 @@
 .invoice-facts div { min-width:0; }
 .invoice-facts dt,.invoice-facts dd { margin:0; }
 .credit-customer-list { display:grid; gap:.75rem; }
+.customer-accordion-row { align-items:flex-start; }
+.customer-accordion-copy { flex:1; min-width:0; }
+.customer-actions-disclosure > summary,.customer-accordion-head { display:flex; align-items:center; justify-content:space-between; gap:.75rem; min-height:2.75rem; cursor:pointer; list-style:none; }
+.customer-actions-disclosure > summary::-webkit-details-marker { display:none; }
+.customer-actions-disclosure > summary:focus-visible { outline:3px solid rgba(20,116,93,.32); outline-offset:2px; border-radius:.5rem; }
+.customer-actions-disclosure > summary > i { transition:transform .15s ease; }
+.customer-actions-disclosure[open] > summary > i { transform:rotate(180deg); }
+.customer-list-actions { display:flex; flex-wrap:wrap; gap:.5rem; margin:.65rem 0; }
+.customer-list-actions .btn { min-height:40px; display:inline-flex; align-items:center; }
+.customer-phone-field > .form-control { min-width:0; }
 .credit-customer-group { overflow:hidden; border:1px solid var(--line); border-radius:18px; background:var(--surface,#fff); }
 .credit-customer-group summary { display:flex; justify-content:space-between; align-items:center; gap:1rem; padding:1rem; cursor:pointer; list-style:none; }
 .credit-customer-group summary::-webkit-details-marker { display:none; }

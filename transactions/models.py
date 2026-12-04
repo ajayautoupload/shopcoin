@@ -60,7 +60,7 @@ class Bill(models.Model):
 
     @property
     def coin_redemption_discount(self):
-        return sum((item.reward_value for item in self.applied_redemptions.all()), Decimal('0.00'))
+        return sum((item.reward_value for item in self.applied_redemptions.filter(bill_edit_adjustment__isnull=True)), Decimal('0.00'))
 
     @property
     def merchant_discount(self):

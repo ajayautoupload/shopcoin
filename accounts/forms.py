@@ -4,10 +4,28 @@ from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth import get_user_model
 from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
 from django.db import transaction
+import re
 from uuid import uuid4
 from .models import CustomerProfile, ShopkeeperProfile, UserProfile
 
 User = get_user_model()
+
+
+def _phone_variants(phone):
+    digits = ''.join(char for char in str(phone or '') if char.isdigit())
+    local = digits[2:] if digits.startswith('91') and len(digits) == 12 else digits
+    return {str(phone or '').strip(), digits, f'+{digits}', local, f'+91{local}', f'91{local}'}
+
+
+def _normalize_edited_phone(value, existing=''):
+    value = (value or '').strip()
+    if re.fullmatch(r'\d{10}', value):
+        return f'+91{value}'
+    # Keep a previously valid international number intact when the customer
+    # leaves it unchanged. New and changed numbers follow the +91/10-digit UI.
+    if value == (existing or '').strip() and re.fullmatch(r'\+[1-9]\d{7,14}', value):
+        return value
+    raise forms.ValidationError('Enter exactly 10 digits.')
 
 
 class RegistrationForm(UserCreationForm):
@@ -109,7 +127,7 @@ class CustomerLoginForm(forms.Form):
 
 class ShopkeeperCustomerForm(forms.Form):
     name = forms.CharField(max_length=150, label='Customer name')
-    phone = forms.CharField(max_length=16, validators=[CustomerProfile._meta.get_field('phone').validators[0]], label='Mobile number')
+    phone = forms.RegexField(regex=r'^\d{10}$', max_length=10, label='Mobile number', error_messages={'invalid': 'Enter exactly 10 digits.'}, widget=forms.TextInput(attrs={'inputmode': 'numeric', 'pattern': '[0-9]{10}', 'maxlength': '10', 'autocomplete': 'tel-national', 'placeholder': 'Enter 10-digit mobile number'}))
     email = forms.EmailField(required=False)
     password = forms.CharField(widget=forms.PasswordInput(attrs={'autocomplete': 'new-password'}), strip=False)
     confirm_password = forms.CharField(label='Confirm password', widget=forms.PasswordInput(attrs={'autocomplete': 'new-password'}), strip=False)
@@ -127,8 +145,8 @@ class ShopkeeperCustomerForm(forms.Form):
         return name
 
     def clean_phone(self):
-        phone = self.cleaned_data['phone']
-        existing = CustomerProfile.objects.filter(phone=phone, is_deleted=False).select_related('connected_shop').first()
+        phone = '+91' + self.cleaned_data['phone']
+        existing = CustomerProfile.objects.filter(phone__in=_phone_variants(phone), is_deleted=False).select_related('connected_shop').first()
         if existing:
             if existing.connected_shop_id == self.shop.pk:
                 raise forms.ValidationError('This customer is already registered with your shop.')
@@ -155,6 +173,7 @@ class ShopkeeperCustomerEditForm(forms.ModelForm):
     first_name = forms.CharField(max_length=150, label='First name')
     last_name = forms.CharField(max_length=150, required=False, label='Last name')
     email = forms.EmailField(required=False, label='Email')
+    phone = forms.CharField(max_length=16, label='Mobile number', widget=forms.TextInput(attrs={'inputmode': 'numeric', 'pattern': '[0-9]{10}', 'maxlength': '10', 'placeholder': 'Enter 10-digit mobile number'}))
 
     class Meta:
         model = CustomerProfile
@@ -167,6 +186,14 @@ class ShopkeeperCustomerEditForm(forms.ModelForm):
         self.fields['first_name'].initial = user.first_name
         self.fields['last_name'].initial = user.last_name
         self.fields['email'].initial = user.email
+        stored_phone = (self.instance.phone or '').strip()
+        if stored_phone.startswith('+91') and len(stored_phone) == 13 and stored_phone[3:].isdigit():
+            self.initial['phone'] = stored_phone[3:]
+        elif len(stored_phone) == 10 and stored_phone.isdigit():
+            self.initial['phone'] = stored_phone
+        elif re.fullmatch(r'\+[1-9]\d{7,14}', stored_phone):
+            self.initial['phone'] = stored_phone
+            self.fields['phone'].widget.attrs.update({'inputmode': 'tel', 'pattern': r'\+[1-9]\d{7,14}', 'maxlength': '16', 'placeholder': 'Existing international number'})
         profile = getattr(user, 'profile', None)
         # WhatsApp consent is customer-controlled and intentionally excluded
         # from the shopkeeper edit form. Keep this localization safe if the
@@ -180,8 +207,8 @@ class ShopkeeperCustomerEditForm(forms.ModelForm):
                 self.fields['whatsapp_consent'].help_text = 'Opt in to receive ShopCoin bill updates at your registered mobile number.'
 
     def clean_phone(self):
-        phone = self.cleaned_data['phone']
-        if phone and CustomerProfile.objects.filter(phone=phone, is_deleted=False).exclude(pk=self.instance.pk).exists():
+        phone = _normalize_edited_phone(self.cleaned_data['phone'], self.instance.phone)
+        if phone and CustomerProfile.objects.filter(phone__in=_phone_variants(phone), is_deleted=False).exclude(pk=self.instance.pk).exists():
             raise forms.ValidationError('This mobile number is already used by another active customer.')
         return phone
 
@@ -200,6 +227,7 @@ class CustomerProfileForm(forms.ModelForm):
     first_name = forms.CharField(max_length=150)
     last_name = forms.CharField(max_length=150, required=False)
     email = forms.EmailField()
+    phone = forms.CharField(max_length=16, label='Mobile number', widget=forms.TextInput(attrs={'inputmode': 'numeric', 'pattern': '[0-9]{10}', 'maxlength': '10', 'placeholder': 'Enter 10-digit mobile number'}))
 
     class Meta:
         model = CustomerProfile
@@ -212,6 +240,10 @@ class CustomerProfileForm(forms.ModelForm):
         self.fields['first_name'].initial = user.first_name
         self.fields['last_name'].initial = user.last_name
         self.fields['email'].initial = user.email
+        stored_phone = (self.instance.phone or '').strip()
+        self.initial['phone'] = stored_phone[3:] if stored_phone.startswith('+91') and len(stored_phone) == 13 and stored_phone[3:].isdigit() else stored_phone
+        if re.fullmatch(r'\+[1-9]\d{7,14}', stored_phone) and not stored_phone.startswith('+91'):
+            self.fields['phone'].widget.attrs.update({'inputmode': 'tel', 'pattern': r'\+[1-9]\d{7,14}', 'maxlength': '16', 'placeholder': 'Existing international number'})
 
     def clean_email(self):
         email = self.cleaned_data['email'].strip().lower()
@@ -220,8 +252,8 @@ class CustomerProfileForm(forms.ModelForm):
         return email
 
     def clean_phone(self):
-        phone = self.cleaned_data['phone']
-        if phone and CustomerProfile.objects.filter(phone=phone, is_deleted=False).exclude(user=self.user).exists():
+        phone = _normalize_edited_phone(self.cleaned_data['phone'], self.instance.phone)
+        if phone and CustomerProfile.objects.filter(phone__in=_phone_variants(phone), is_deleted=False).exclude(user=self.user).exists():
             raise forms.ValidationError('An account with this mobile number already exists.')
         return phone
 

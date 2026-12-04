@@ -2,7 +2,6 @@ from django.contrib import messages
 from django.contrib.auth.forms import PasswordChangeForm
 from django.contrib.auth import update_session_auth_hash
 from django.core.paginator import Paginator
-from datetime import timedelta
 from django.db import IntegrityError, transaction
 from django.db.models import Count, DecimalField, ExpressionWrapper, F, Q, Sum, Value
 from django.db.models.functions import Coalesce
@@ -444,8 +443,8 @@ def bill_detail(request, bill_id):
         payment_history.extend({'payment': payment, 'is_credit_payment': True} for payment in credit.payments.all())
     payment_history.sort(key=lambda item: item['payment'].created_at)
     redemption_request = CoinRedemptionRequest.objects.filter(requested_bill=bill).first()
-    edit_deadline = bill.issued_at + timedelta(minutes=10)
-    can_edit_bill = bill.created_by_id == request.user.pk and timezone.now() < edit_deadline and bill.status == Bill.Status.COMPLETED
+    edit_deadline = None
+    can_edit_bill = bill.created_by_id == request.user.pk and bill.status == Bill.Status.COMPLETED
     legacy_redemption_pending = bool(
         redemption_request
         and bill.status == Bill.Status.PENDING_REDEMPTION
@@ -472,9 +471,9 @@ def bill_edit(request, bill_id):
     if not shop_is_owned_by(request.user, bill.shop) or bill.created_by_id != request.user.pk:
         from django.http import Http404
         raise Http404
-    deadline = bill.issued_at + timedelta(minutes=10)
-    if timezone.now() >= deadline or bill.status != Bill.Status.COMPLETED:
-        messages.error(request, 'This bill can no longer be edited.')
+    deadline = None
+    if bill.status != Bill.Status.COMPLETED:
+        messages.error(request, 'Only completed bills can be edited.')
         return redirect('shops:bill_detail', bill_id=bill.pk)
 
     initial_items = [
@@ -543,7 +542,6 @@ def customer_detail(request, customer_id):
     for bill in bills:
         bill.can_shopkeeper_edit = (
             bill.created_by_id == request.user.pk and bill.status == Bill.Status.COMPLETED
-            and timezone.now() < bill.issued_at + timedelta(minutes=10)
         )
     coin_summary = get_customer_coin_summary(customer, shop)
     wallet = coin_summary['wallet']
