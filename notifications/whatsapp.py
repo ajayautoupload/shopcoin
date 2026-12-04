@@ -185,7 +185,7 @@ def _retry_after_seconds(value):
 def _mark_failed(
     message, *, code, detail, provider_response=None, http_status=None,
     meta_code=None, retry_after=None, meta_message=None, meta_type=None,
-    meta_error_subcode=None, meta_fbtrace_id=None,
+    meta_error_subcode=None, meta_fbtrace_id=None, configuration_diagnostics=None,
 ):
     now = timezone.now()
     # A webhook may have delivered/read the message while the API response was
@@ -224,12 +224,21 @@ def _mark_failed(
         'status', 'failed_at', 'status_updated_at', 'error_code', 'error_details',
         'provider_response', 'retry_count', 'next_retry_at', 'updated_at',
     ))
-    logger.warning(
-        'WhatsApp template send failed (kind=%s, http_status=%s, meta_message=%s, '
-        'meta_type=%s, meta_code=%s, meta_error_subcode=%s, meta_fbtrace_id=%s)',
-        code, http_status, meta_message, meta_type, meta_code,
-        meta_error_subcode, meta_fbtrace_id,
-    )
+    if configuration_diagnostics is not None:
+        logger.warning(
+            'WhatsApp template send failed (kind=%s, http_status=%s, meta_message=%s, '
+            'meta_type=%s, meta_code=%s, meta_error_subcode=%s, meta_fbtrace_id=%s, '
+            'token_present=%s, phone_id_present=%s, phone_id_numeric=%s)',
+            code, http_status, meta_message, meta_type, meta_code,
+            meta_error_subcode, meta_fbtrace_id, *configuration_diagnostics,
+        )
+    else:
+        logger.warning(
+            'WhatsApp template send failed (kind=%s, http_status=%s, meta_message=%s, '
+            'meta_type=%s, meta_code=%s, meta_error_subcode=%s, meta_fbtrace_id=%s)',
+            code, http_status, meta_message, meta_type, meta_code,
+            meta_error_subcode, meta_fbtrace_id,
+        )
     return message
 
 
@@ -398,10 +407,12 @@ def send_template_message(
 
     access_token = (getattr(settings, 'WHATSAPP_ACCESS_TOKEN', '') or '').strip()
     phone_number_id = (getattr(settings, 'WHATSAPP_PHONE_NUMBER_ID', '') or '').strip()
-    if not access_token or not re.fullmatch(r'[0-9]{1,64}', phone_number_id):
+    phone_id_numeric = bool(re.fullmatch(r'[0-9]{1,64}', phone_number_id))
+    if not access_token or not phone_id_numeric:
         message = _mark_failed(
             message, code='CONFIGURATION_MISSING',
             detail='WhatsApp Cloud API credentials are not configured correctly.',
+            configuration_diagnostics=(bool(access_token), bool(phone_number_id), phone_id_numeric),
         )
         _finish_send_attempt(attempt, message=message, failed=True)
         raise WhatsAppSendError('CONFIGURATION_MISSING', message.error_details, message)

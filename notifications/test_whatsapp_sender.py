@@ -142,11 +142,29 @@ class WhatsAppSenderTests(TestCase):
 
     @patch('notifications.whatsapp.requests.post')
     @override_settings(WHATSAPP_ACCESS_TOKEN='', WHATSAPP_PHONE_NUMBER_ID='')
-    def test_missing_configuration_is_persisted_without_api_call(self, post):
-        with self.assertRaises(WhatsAppSendError) as raised:
-            send_template_message(**self.kwargs)
-        self.assertEqual(raised.exception.code, 'CONFIGURATION_MISSING')
-        self.assertEqual(raised.exception.record.status, WhatsAppMessage.Status.FAILED)
+    def test_configuration_failure_logs_presence_booleans_without_values(self, post):
+        configurations = (
+            ('', '138942194264115', (False, True, True)),
+            ('test-access-token', '', (True, False, False)),
+            ('test-access-token', 'not-numeric', (True, True, False)),
+        )
+        for index, (token, phone_id, expected) in enumerate(configurations):
+            with self.subTest(token_present=bool(token), phone_id=phone_id != ''):
+                with override_settings(WHATSAPP_ACCESS_TOKEN=token, WHATSAPP_PHONE_NUMBER_ID=phone_id):
+                    kwargs = {**self.kwargs, 'idempotency_key': f'config-check:{index}'}
+                    with self.assertLogs('notifications.whatsapp', level='WARNING') as captured:
+                        with self.assertRaises(WhatsAppSendError) as raised:
+                            send_template_message(**kwargs)
+                self.assertEqual(raised.exception.code, 'CONFIGURATION_MISSING')
+                self.assertEqual(raised.exception.record.status, WhatsAppMessage.Status.FAILED)
+                diagnostic = '\n'.join(captured.output)
+                self.assertIn(f'token_present={expected[0]}', diagnostic)
+                self.assertIn(f'phone_id_present={expected[1]}', diagnostic)
+                self.assertIn(f'phone_id_numeric={expected[2]}', diagnostic)
+                if phone_id:
+                    self.assertNotIn(phone_id, diagnostic)
+                if token:
+                    self.assertNotIn(token, diagnostic)
         post.assert_not_called()
 
     @patch('notifications.whatsapp.requests.post')
