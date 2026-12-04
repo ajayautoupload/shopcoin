@@ -386,6 +386,57 @@ html[data-theme="dark"] .customer-sticky-search { background: rgba(25, 37, 31, .
 @media (prefers-reduced-motion: reduce) { .sc-navigation-loader, .sc-navigation-loader::after { animation: none !important; transition: none; } }
 @media (max-width: 380px) { .credit-facts { grid-template-columns: 1fr; } }
 
+/* Shopkeeper sales and customer tabs use the full phone width. */
+@media (max-width: 767.98px) {
+  .shopkeeper-sales-page,
+  .shopkeeper-customers-page {
+    width: 100%;
+    max-width: 100%;
+    padding-right: .65rem !important;
+    padding-left: .65rem !important;
+    padding-top: .5rem !important;
+  }
+
+  .sales-page-heading,
+  .customers-page-heading {
+    display: none !important;
+  }
+
+  .invoice-toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    width: 100%;
+    margin-top: 0 !important;
+  }
+
+  .invoice-toolbar > * {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .shopkeeper-customers-page .customer-sticky-search {
+    top: calc(64px + .25rem);
+    margin-top: 0 !important;
+  }
+
+  .shopkeeper-customers-page .content-section,
+  .shopkeeper-customers-page .customer-list,
+  .shopkeeper-customers-page .customer-list-row {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .shopkeeper-customers-page .customer-list-row {
+    overflow-wrap: anywhere;
+  }
+
+  /* Mobile already has the single Profile destination in the bottom bar. */
+  .shopkeeper-profile-nav-link {
+    display: none !important;
+  }
+}
+
 .bill-payment-field .form-control { width: 100%; min-height: 50px; font-size: 1.05rem; }
 .sales-status-filter { max-width: 100%; min-height: 48px; }
 .bill-customer-cards, .sales-bill-cards { display: grid; gap: .85rem; min-width: 0; }
@@ -455,7 +506,7 @@ html[data-theme="dark"] .customer-sticky-search { background: rgba(25, 37, 31, .
     align-items: flex-start;
   }
 
-  .customer-list-copy {
+  .customer-accordion-copy {
     flex: 1 1 0;
     display: flex;
     flex-direction: column;
@@ -463,37 +514,38 @@ html[data-theme="dark"] .customer-sticky-search { background: rgba(25, 37, 31, .
     gap: .2rem;
   }
 
-  .customer-name-menu,
-  .customer-name-menu summary {
+  .customer-actions-disclosure,
+  .customer-actions-disclosure > summary {
     max-width: 100%;
   }
 
-  .customer-name-menu {
+  .customer-actions-disclosure {
     width: 100%;
   }
 
-  .customer-name-menu summary {
-    display: inline-flex;
+  .customer-actions-disclosure > summary {
+    display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: .45rem;
-    width: fit-content;
+    width: 100%;
     list-style: none;
   }
 
-  .customer-name-menu summary::marker {
+  .customer-actions-disclosure > summary::marker {
     content: "";
   }
 
-  .customer-name-menu summary::-webkit-details-marker {
+  .customer-actions-disclosure > summary::-webkit-details-marker {
     display: none;
   }
 
-  .customer-name-menu summary strong {
+  .customer-actions-disclosure > summary strong {
     min-width: 0;
     overflow-wrap: anywhere;
   }
 
-  .customer-name-menu summary > i {
+  .customer-actions-disclosure > summary > i {
     flex: 0 0 auto;
   }
 
@@ -510,5 +562,9 @@ html[data-theme="dark"] .customer-sticky-search { background: rgba(25, 37, 31, .
     min-height: 42px;
     margin: 0;
     white-space: normal;
+  }
+
+  .customer-actions-disclosure[open] > summary > i {
+    transform: rotate(180deg);
   }
 }

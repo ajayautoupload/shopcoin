@@ -2,7 +2,7 @@
 {% load static %}
 {% block title %}{% if request.LANGUAGE_CODE == 'hi' %}संदेश{% else %}Messages{% endif %} · Shop Coin{% endblock %}
 {% block content %}
-<div class="container app-shell py-3 py-md-4">
+<div class="container app-shell py-3 py-md-4 chat-page-container">
   <header class="page-heading chat-page-heading">
     <span class="eyebrow" data-no-translate>{% if audience == 'customer' %}Shop Coin{% else %}{{ shop.name|default:'Shop Coin' }}{% endif %}</span>
     <h1>{% if request.LANGUAGE_CODE == 'hi' %}चैट{% else %}Chat{% endif %}</h1>

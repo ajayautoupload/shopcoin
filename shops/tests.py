@@ -2,6 +2,7 @@ from django.contrib.auth import get_user_model
 from datetime import date, timedelta
 from decimal import Decimal
 from io import BytesIO
+from pathlib import Path
 from tempfile import gettempdir
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
@@ -72,6 +73,40 @@ class ShopFlowTests(TestCase):
         self.assertContains(response, 'customer-sticky-search')
         self.assertContains(response, 'fa-chevron-down')
         self.assertNotContains(response, 'Add Customer')
+
+    def test_sales_and_customer_tabs_expose_mobile_layout_hooks(self):
+        shop = Shop.objects.create(owner=self.owner, **self.shop_data)
+        customer_user = User.objects.create_user('mobile-layout-customer', password='StrongPass!482', first_name='Mina')
+        UserProfile.objects.create(user=customer_user, role=UserProfile.Role.CUSTOMER)
+        CustomerProfile.objects.create(user=customer_user, phone='9123456700', connected_shop=shop)
+        self.client.force_login(self.owner)
+
+        sales = self.client.get(reverse('shops:sales'))
+        customers = self.client.get(reverse('shops:customers'))
+        self.assertEqual(sales.status_code, 200)
+        self.assertEqual(customers.status_code, 200)
+        self.assertContains(sales, 'shopkeeper-sales-page')
+        self.assertContains(sales, 'id="invoice-search"')
+        self.assertContains(customers, 'shopkeeper-customers-page')
+        self.assertContains(customers, 'customer-sticky-search')
+        self.assertContains(customers, 'customer-actions-disclosure')
+        self.assertContains(customers, 'fa-chevron-down')
+        self.assertContains(customers, reverse('shops:customer_detail', args=[CustomerProfile.objects.get(user=customer_user).pk]))
+
+        responsive_css = (Path(__file__).resolve().parent.parent / 'static' / 'css' / 'responsive.css').read_text(encoding='utf-8')
+        self.assertIn('@media (max-width: 767.98px)', responsive_css)
+        self.assertIn('.shopkeeper-sales-page', responsive_css)
+        self.assertIn('.shopkeeper-customers-page .customer-list-row', responsive_css)
+        self.assertIn('.shopkeeper-profile-nav-link', responsive_css)
+
+    def test_mobile_chat_rules_keep_search_menu_and_conversation_back_navigation(self):
+        chat_css = (Path(__file__).resolve().parent.parent / 'static' / 'css' / 'chat.css').read_text(encoding='utf-8')
+        self.assertIn('.chat-page-container{position:relative;width:100%;max-width:100%', chat_css)
+        self.assertIn('.chat-shell.has-conversation .chat-contacts{display:none}', chat_css)
+        self.assertIn('.chat-shell.has-conversation .chat-panel-heading .chat-active-avatar', chat_css)
+        self.assertIn('.chat-back{display:inline-flex', chat_css)
+        self.assertIn('.chat-shell.has-conversation .chat-compose{position:sticky;bottom:0', chat_css)
+        self.assertIn('.broadcast-panel{position:absolute;top:.45rem;right:0', chat_css)
 
     def test_shopkeeper_profile_updates_user_and_shop_details(self):
         shop = Shop.objects.create(owner=self.owner, **self.shop_data)

@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 
 @transaction.atomic
-def create_bill(*, shopkeeper, shop, customer_id, idempotency_key, discount, items, payment_received=None, redemption_to_apply=None, redemption_coins=0, grant_whatsapp_consent=False):
+def create_bill(*, shopkeeper, shop, customer_id, idempotency_key, discount, items, payment_received=None, redemption_to_apply=None, redemption_coins=0, grant_whatsapp_consent=False, allow_cross_shop=False):
     try:
         key = UUID(str(idempotency_key))
         discount = Decimal(discount).quantize(CENT)
@@ -51,21 +51,31 @@ def create_bill(*, shopkeeper, shop, customer_id, idempotency_key, discount, ite
 
     if not shop_is_owned_by(shopkeeper, shop):
         raise ValidationError('You can only create bills for your own shop.')
-    active_tiers = set(CoinRule.objects.filter(shop=shop, is_active=True, purchase_amount__in=(Decimal('1000.00'), Decimal('5000.00'), Decimal('10000.00'))).values_list('purchase_amount', flat=True))
-    if active_tiers != {Decimal('1000.00'), Decimal('5000.00'), Decimal('10000.00')}:
-        raise ValidationError('Coin earning rule is not configured for this shop. Please configure a Coin Rule before creating the bill.')
     if discount < 0:
         raise ValidationError('Discount cannot be negative.')
 
     customer = CustomerProfile.objects.select_for_update().filter(
         pk=customer_id,
-        connected_shop=shop,
         is_deleted=False,
         user__is_active=True,
+        user__profile__role='CUSTOMER',
         user__profile__is_deleted=False,
     ).first()
     if customer is None:
-        raise ValidationError('This customer is not active and connected to your shop.')
+        raise ValidationError('This customer is not active.')
+    is_connected_customer = customer.connected_shop_id == shop.pk
+    if not is_connected_customer and (not allow_cross_shop or customer.connected_shop_id is None):
+        raise ValidationError('This customer must remain connected to their current shop. Search their mobile number before billing at another shop.')
+    if not is_connected_customer:
+        if redemption_to_apply or redemption_coins:
+            raise ValidationError('ShopCoins cannot be redeemed on a bill from a shop the customer is not connected to.')
+        # A cross-shop bill may use existing consent for its bill notification,
+        # but this billing interaction cannot grant or change that consent.
+        grant_whatsapp_consent = False
+    if is_connected_customer:
+        active_tiers = set(CoinRule.objects.filter(shop=shop, is_active=True, purchase_amount__in=(Decimal('1000.00'), Decimal('5000.00'), Decimal('10000.00'))).values_list('purchase_amount', flat=True))
+        if active_tiers != {Decimal('1000.00'), Decimal('5000.00'), Decimal('10000.00')}:
+            raise ValidationError('Coin earning rule is not configured for this shop. Please configure a Coin Rule before creating the bill.')
     if grant_whatsapp_consent:
         from notifications.whatsapp import is_valid_whatsapp_phone
         if not is_valid_whatsapp_phone(customer.phone):
@@ -219,7 +229,12 @@ def create_bill(*, shopkeeper, shop, customer_id, idempotency_key, discount, ite
     # purchase coin rule still sees only the amount actually paid.
     wallet.refresh_from_db(fields=('balance',))
     balance_before_earning = wallet.balance
-    rule, coins_earned = calculate_coins_for_purchase(shop, payment_received, balance_before_earning)
+    if is_connected_customer:
+        rule, coins_earned = calculate_coins_for_purchase(shop, payment_received, balance_before_earning)
+    else:
+        # Cross-shop purchases are billable but do not grant this shop's
+        # rewards or create Purchase Coin ledger entries.
+        rule, coins_earned = None, 0
     value_per_coin = rule.coin_value_per_coin if rule else Decimal('0.00')
     coin_value_amount = (Decimal(coins_earned) * value_per_coin).quantize(CENT)
     balance_after = balance_before_earning + coins_earned

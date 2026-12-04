@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 import unittest
 from uuid import uuid4
+from urllib.parse import urlencode
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -158,7 +159,7 @@ class BillFlowTests(TestCase):
             items=[{'product': None, 'product_name': 'Bill item', 'quantity': 1, 'unit_price': total}],
         )
 
-    def post_bill_form(self, *, customer=None, key=None, consent=False):
+    def post_bill_form(self, *, customer=None, key=None, consent=False, lookup_token=None):
         customer = customer or self.customer
         payload = {
             'idempotency_key': str(key or uuid4()), 'discount': '0.00',
@@ -172,7 +173,139 @@ class BillFlowTests(TestCase):
         if consent:
             payload['request_whatsapp_consent'] = 'on'
         self.client.force_login(self.owner)
-        return self.client.post(reverse('shops:create_bill_for_customer', args=[customer.pk]), payload)
+        url = reverse('shops:create_bill_for_customer', args=[customer.pk])
+        if lookup_token:
+            url = f'{url}?{urlencode({"lookup": lookup_token})}'
+        return self.client.post(url, payload)
+
+    def create_other_shop_and_customer(self, *, consent=False):
+        other_owner = User.objects.create_user('bill-other-owner', password='StrongPass!482')
+        UserProfile.objects.create(user=other_owner, role=UserProfile.Role.SHOPKEEPER)
+        ShopkeeperProfile.objects.create(user=other_owner, phone='9876500011')
+        other_shop = Shop.objects.create(
+            owner=other_owner, name='Original Customer Shop', phone='9876500011',
+            address='2 Road', city='Pune', state='Maharashtra', pincode='411001',
+            status=Shop.Status.APPROVED,
+        )
+        self.customer.phone = '+919876500002'
+        self.customer.connected_shop = other_shop
+        self.customer.whatsapp_consent = consent
+        self.customer.save(update_fields=('phone', 'connected_shop', 'whatsapp_consent'))
+        return other_shop
+
+    @override_settings(WHATSAPP_BILL_TEMPLATE_NAME='shopcoin_bill_notice')
+    def test_cross_shop_phone_search_bills_existing_customer_without_coins_or_transfer(self):
+        from unittest.mock import patch
+
+        original_shop = self.create_other_shop_and_customer(consent=True)
+        # This is an existing balance/ledger trail from the customer's own shop.
+        self.wallet.refresh_from_db()
+        initial_balance = self.wallet.balance
+        initial_ledger_count = CoinLedger.objects.filter(wallet=self.wallet).count()
+
+        self.client.force_login(self.owner)
+        search = self.client.get(reverse('shops:bills'), {'q': '9876500002'})
+        self.assertEqual(search.status_code, 200)
+        self.assertEqual(search.context['external_customer'].pk, self.customer.pk)
+        self.assertContains(search, 'will award no ShopCoins')
+        token = search.context['external_lookup_token']
+
+        bill_url = reverse('shops:create_bill_for_customer', args=[self.customer.pk])
+        self.assertEqual(self.client.get(bill_url).status_code, 404)
+        detail = self.client.get(f'{bill_url}?{urlencode({"lookup": token})}')
+        self.assertEqual(detail.status_code, 200)
+        self.assertFalse(detail.context['is_connected_customer'])
+        self.assertContains(detail, "will not change that connection or award ShopCoins")
+
+        key = uuid4()
+        with patch('notifications.whatsapp.requests.post') as post:
+            response = self.post_bill_form(customer=self.customer, key=key, lookup_token=token)
+            post.assert_not_called()  # Django TestCase holds the outer transaction open.
+        self.assertEqual(response.status_code, 302)
+        bill = Bill.objects.get(idempotency_key=key)
+        self.assertEqual(bill.shop, self.shop)
+        self.assertEqual(bill.customer, self.customer)
+        self.assertEqual(bill.coins_earned, 0)
+        self.assertIsNone(bill.coin_rule)
+        self.assertEqual(bill.coin_value_amount, Decimal('0.00'))
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.connected_shop_id, original_shop.pk)
+        self.wallet.refresh_from_db()
+        self.assertEqual(self.wallet.balance, initial_balance)
+        self.assertEqual(CoinLedger.objects.filter(wallet=self.wallet).count(), initial_ledger_count)
+        self.assertFalse(CoinLedger.objects.filter(bill=bill, entry_type=CoinLedger.EntryType.EARN).exists())
+        self.assertEqual(WhatsAppMessage.objects.filter(bill=bill, notification_type='BILL_CREATED').count(), 1)
+        self.assertEqual(WhatsAppMessage.objects.filter(customer=self.customer).count(), 1)
+        self.assertEqual(InAppNotification.objects.filter(user=self.customer_user).count(), 1)
+        self.assertTrue(InAppNotification.objects.filter(user=self.customer_user, event_key=f'bill-purchase-thank-you:{bill.pk}').exists())
+
+        # Replaying the same idempotency key cannot issue another bill, coin, or notification.
+        replay = self.post_bill_form(customer=self.customer, key=key, lookup_token=token)
+        self.assertEqual(replay.status_code, 302)
+        self.assertEqual(Bill.objects.filter(idempotency_key=key).count(), 1)
+        self.assertEqual(WhatsAppMessage.objects.filter(bill=bill, notification_type='BILL_CREATED').count(), 1)
+        self.assertEqual(CoinLedger.objects.filter(wallet=self.wallet).count(), initial_ledger_count)
+
+    def test_unconnected_customer_cannot_be_billed_or_auto_connected(self):
+        self.customer.connected_shop = None
+        self.customer.save(update_fields=('connected_shop',))
+        with self.assertRaisesMessage(ValidationError, 'must remain connected'):
+            create_bill(
+                shopkeeper=self.owner, shop=self.shop, customer_id=self.customer.pk,
+                idempotency_key=uuid4(), discount='0.00', allow_cross_shop=True,
+                items=[{'product': self.product, 'product_name': 'Shirt', 'quantity': 1, 'unit_price': '1800.00'}],
+            )
+        self.customer.refresh_from_db()
+        self.assertIsNone(self.customer.connected_shop_id)
+        self.assertFalse(Bill.objects.exists())
+
+    def test_cross_shop_bill_rejects_both_redemption_inputs_without_ledger_changes(self):
+        original_shop = self.create_other_shop_and_customer()
+        initial_balance = self.wallet.balance
+        initial_ledger_count = CoinLedger.objects.filter(wallet=self.wallet).count()
+        item = {'product': self.product, 'product_name': 'Shirt', 'quantity': 1, 'unit_price': '1800.00'}
+
+        for redemption_kwargs in ({'redemption_coins': 1}, {'redemption_to_apply': 1}):
+            with self.subTest(redemption=redemption_kwargs):
+                with self.assertRaisesMessage(ValidationError, 'cannot be redeemed'):
+                    create_bill(
+                        shopkeeper=self.owner, shop=self.shop, customer_id=self.customer.pk,
+                        idempotency_key=uuid4(), discount='0.00', items=[item],
+                        allow_cross_shop=True, **redemption_kwargs,
+                    )
+
+        self.customer.refresh_from_db()
+        self.wallet.refresh_from_db()
+        self.assertEqual(self.customer.connected_shop_id, original_shop.pk)
+        self.assertEqual(self.wallet.balance, initial_balance)
+        self.assertEqual(CoinLedger.objects.filter(wallet=self.wallet).count(), initial_ledger_count)
+        self.assertFalse(Bill.objects.exists())
+
+    def test_cross_shop_bill_cannot_grant_whatsapp_consent_even_when_posted(self):
+        from unittest.mock import patch
+
+        self.create_other_shop_and_customer(consent=False)
+        self.client.force_login(self.owner)
+        search = self.client.get(reverse('shops:bills'), {'q': '9876500002'})
+        token = search.context['external_lookup_token']
+        detail = self.client.get(
+            f"{reverse('shops:create_bill_for_customer', args=[self.customer.pk])}?{urlencode({'lookup': token})}"
+        )
+        self.assertEqual(detail.status_code, 200)
+        self.assertNotIn('request_whatsapp_consent', detail.context['form'].fields)
+        self.assertNotContains(detail, 'id_request_whatsapp_consent')
+
+        with patch('notifications.whatsapp.requests.post') as post:
+            response = self.post_bill_form(customer=self.customer, consent=True, lookup_token=token)
+            post.assert_not_called()
+        self.assertEqual(response.status_code, 302)
+        self.customer.refresh_from_db()
+        self.assertFalse(self.customer.whatsapp_consent)
+        self.assertIsNone(self.customer.whatsapp_consent_at)
+        self.assertEqual(self.customer.whatsapp_consent_source, '')
+        bill = Bill.objects.get(customer=self.customer, shop=self.shop)
+        self.assertEqual(bill.coins_earned, 0)
+        self.assertFalse(WhatsAppMessage.objects.filter(bill=bill).exists())
 
     @override_settings(WHATSAPP_BILL_TEMPLATE_NAME='shopcoin_bill_notice')
     def test_shopkeeper_bill_checkbox_records_consent_and_queues_only_that_customer(self):
