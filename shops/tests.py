@@ -108,6 +108,25 @@ class ShopFlowTests(TestCase):
         self.assertIn('.chat-shell.has-conversation .chat-compose{position:sticky;bottom:0', chat_css)
         self.assertIn('.broadcast-panel{position:absolute;top:.45rem;right:0', chat_css)
 
+    def test_chat_avatar_falls_back_to_initials_and_composer_uses_available_width(self):
+        root = Path(__file__).resolve().parent.parent
+        chat_template = (root / 'templates' / 'messaging' / 'chat.html').read_text(encoding='utf-8')
+        chat_css = (root / 'static' / 'css' / 'chat.css').read_text(encoding='utf-8')
+        self.assertIn('onerror="this.hidden=true;this.nextElementSibling.hidden=false"', chat_template)
+        self.assertIn('chat-contact-initials', chat_template)
+        self.assertIn('.chat-compose textarea { display: block; flex: 1 1 0%', chat_css)
+        self.assertIn('.chat-compose > button { display: inline-flex; flex: 0 0 auto', chat_css)
+
+    def test_global_footer_is_removed_and_shared_design_tokens_are_loaded(self):
+        root = Path(__file__).resolve().parent.parent
+        base_template = (root / 'templates' / 'base.html').read_text(encoding='utf-8')
+        design_css = (root / 'static' / 'css' / 'design-system.css').read_text(encoding='utf-8')
+        self.assertNotIn("include 'includes/footer.html'", base_template)
+        self.assertIn("css/design-system.css", base_template)
+        for token in ('--sc-brand:', '--sc-accent:', '--sc-bg:', '--sc-success:', '--sc-warning:', '--sc-danger:'):
+            self.assertIn(token, design_css)
+        self.assertIn('.container.app-shell {\n  width: 100%;', design_css)
+
     def test_shopkeeper_profile_updates_user_and_shop_details(self):
         shop = Shop.objects.create(owner=self.owner, **self.shop_data)
         self.client.force_login(self.owner)

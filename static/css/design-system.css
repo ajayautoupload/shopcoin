@@ -1,0 +1,136 @@
+:root {
+  --sc-brand: #136c55;
+  --sc-brand-strong: #0c4d3d;
+  --sc-accent: #e2ae38;
+  --sc-ink: #182521;
+  --sc-muted: #66736e;
+  --sc-bg: #f7faf8;
+  --sc-surface: #ffffff;
+  --sc-border: #e1eae5;
+  --sc-success: #24764e;
+  --sc-warning: #9a6815;
+  --sc-danger: #b43743;
+  --brand: var(--sc-brand);
+  --brand-dark: var(--sc-brand-strong);
+  --ink: var(--sc-ink);
+  --muted: var(--sc-muted);
+  --line: var(--sc-border);
+  --soft: #f0f6f2;
+}
+
+body {
+  min-width: 320px;
+  color: var(--sc-ink);
+  background: var(--sc-bg);
+}
+
+.main-content {
+  min-width: 0;
+  min-height: calc(100vh - 64px);
+  min-height: calc(100dvh - 64px);
+}
+
+.container.app-shell {
+  width: 100%;
+  max-width: none;
+  margin-inline: auto;
+  padding-inline: clamp(1rem, 2.2vw, 2rem);
+}
+
+.app-shell > *,
+.panel-card,
+.card,
+.table-responsive,
+.row > * {
+  min-width: 0;
+}
+
+.panel-card,
+.feature-card,
+.stat-card,
+.form-panel {
+  border-color: var(--sc-border);
+  border-radius: 1rem;
+  box-shadow: 0 5px 20px rgb(17 62 45 / 5%);
+}
+
+.btn {
+  min-height: 40px;
+  border-radius: .7rem;
+  font-weight: 600;
+  transition: background-color .16s ease, border-color .16s ease, box-shadow .16s ease, transform .16s ease;
+}
+
+.btn:focus-visible,
+.form-control:focus-visible,
+.form-select:focus-visible,
+a:focus-visible {
+  outline: 3px solid rgb(19 108 85 / 27%);
+  outline-offset: 2px;
+}
+
+.form-control,
+.form-select {
+  min-width: 0;
+  border-color: var(--sc-border);
+  border-radius: .7rem;
+}
+
+.table-responsive {
+  max-width: 100%;
+}
+
+img,
+video,
+canvas,
+svg {
+  max-width: 100%;
+}
+
+@media (max-width: 767.98px) {
+  .container.app-shell {
+    padding-inline: .85rem;
+  }
+
+  .panel-card {
+    padding: .9rem;
+  }
+}
+
+html[data-theme="dark"] {
+  --sc-ink: #edf4f0;
+  --sc-muted: #aab9b1;
+  --sc-bg: #101a15;
+  --sc-surface: #19251f;
+  --sc-border: #34463c;
+  --soft: #20372c;
+}
+
+html[data-theme="dark"] body,
+html[data-theme="dark"] .main-content {
+  color: var(--sc-ink);
+  background: var(--sc-bg);
+}
+
+html[data-theme="dark"] .panel-card,
+html[data-theme="dark"] .feature-card,
+html[data-theme="dark"] .stat-card,
+html[data-theme="dark"] .form-panel,
+html[data-theme="dark"] .container.app-shell .card {
+  color: var(--sc-ink);
+  background: var(--sc-surface);
+  border-color: var(--sc-border);
+}
+
+html[data-theme="dark"] .form-control,
+html[data-theme="dark"] .form-select {
+  color: var(--sc-ink);
+  background-color: #142019;
+  border-color: var(--sc-border);
+}
+
+html[data-theme="dark"] .table {
+  --bs-table-color: var(--sc-ink);
+  --bs-table-bg: var(--sc-surface);
+  --bs-table-border-color: var(--sc-border);
+}

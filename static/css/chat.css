@@ -34,3 +34,23 @@ html[data-theme="dark"] .chat-messages{background:#142019}html[data-theme="dark"
   .chat-shell.has-conversation .chat-compose{position:sticky;bottom:0;z-index:3;flex:0 0 auto;padding:.5rem .6rem calc(.5rem + env(safe-area-inset-bottom));background:var(--sc-surface,#fff)}
   .chat-shell.has-conversation .chat-compose textarea{min-height:44px;max-height:100px;resize:none}
 }
+
+.chat-contact-initials {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  line-height: 1;
+}
+.chat-contact-initials[hidden] { display: none !important; }
+.chat-contact-avatar img { display: block; flex: 0 0 auto; }
+.chat-compose { width: 100%; min-width: 0; box-sizing: border-box; }
+.chat-compose textarea { display: block; flex: 1 1 0%; width: 0; min-width: 0; max-width: 100%; box-sizing: border-box; line-height: 1.4; }
+.chat-compose > button { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; gap: .4rem; white-space: nowrap; }
+.chat-messages { min-width: 0; overflow-x: hidden; }
+.chat-bubble { max-width: min(88%, 620px); }
+@media (max-width: 767.98px) {
+  .chat-compose { gap: .45rem; }
+  .chat-compose textarea { min-height: 44px; padding: .6rem; }
+  .chat-compose > button { min-width: 68px; }
+}

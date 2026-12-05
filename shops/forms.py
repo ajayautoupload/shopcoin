@@ -26,6 +26,30 @@ class CustomerLookupForm(forms.Form):
     phone = forms.CharField(max_length=16, validators=[phone_validator], label='Customer mobile number')
 
 
+class BillCustomerDetailsForm(forms.Form):
+    name = forms.CharField(
+        max_length=150, label='Customer name',
+        widget=forms.TextInput(attrs={'class': 'form-control', 'autocomplete': 'name', 'placeholder': 'Customer name'}),
+    )
+    phone = forms.RegexField(
+        regex=r'^\d{10}$', max_length=10, label='Mobile number',
+        error_messages={'invalid': 'Enter exactly 10 digits.'},
+        widget=forms.TextInput(attrs={
+            'class': 'form-control', 'inputmode': 'numeric', 'pattern': '[0-9]{10}',
+            'maxlength': '10', 'autocomplete': 'tel-national', 'placeholder': 'Enter 10-digit mobile number',
+        }),
+    )
+
+    def clean_name(self):
+        name = ' '.join(self.cleaned_data['name'].split())
+        if not name:
+            raise forms.ValidationError('Enter the customer’s name.')
+        return name
+
+    def clean_phone(self):
+        return '+91' + self.cleaned_data['phone']
+
+
 class ProductForm(forms.ModelForm):
     class Meta:
         model = Product

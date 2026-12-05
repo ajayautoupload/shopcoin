@@ -207,7 +207,7 @@ class BillFlowTests(TestCase):
         search = self.client.get(reverse('shops:bills'), {'q': '9876500002'})
         self.assertEqual(search.status_code, 200)
         self.assertEqual(search.context['external_customer'].pk, self.customer.pk)
-        self.assertContains(search, 'will award no ShopCoins')
+        self.assertContains(search, 'cannot earn or redeem ShopCoins')
         token = search.context['external_lookup_token']
 
         bill_url = reverse('shops:create_bill_for_customer', args=[self.customer.pk])
@@ -215,7 +215,7 @@ class BillFlowTests(TestCase):
         detail = self.client.get(f'{bill_url}?{urlencode({"lookup": token})}')
         self.assertEqual(detail.status_code, 200)
         self.assertFalse(detail.context['is_connected_customer'])
-        self.assertContains(detail, "will not change that connection or award ShopCoins")
+        self.assertContains(detail, "will not change that connection or earn or redeem ShopCoins")
 
         key = uuid4()
         with patch('notifications.whatsapp.requests.post') as post:
@@ -258,6 +258,81 @@ class BillFlowTests(TestCase):
         self.customer.refresh_from_db()
         self.assertIsNone(self.customer.connected_shop_id)
         self.assertFalse(Bill.objects.exists())
+
+    def _direct_bill_payload(self, *, name='New Buyer', phone='9876543210', key=None):
+        return {
+            'name': name, 'phone': phone,
+            'idempotency_key': str(key or uuid4()), 'discount': '0.00',
+            'payment_received': '1800.00',
+            'items-TOTAL_FORMS': '1', 'items-INITIAL_FORMS': '0',
+            'items-MIN_NUM_FORMS': '1', 'items-MAX_NUM_FORMS': '40',
+            'items-0-product': '', 'items-0-product_name': 'Shirt',
+            'items-0-quantity': '1', 'items-0-unit_price': '1800.00',
+            'items-0-DELETE': '',
+        }
+
+    def test_direct_bill_creates_and_connects_new_customer_only_when_bill_saves(self):
+        self.client.force_login(self.owner)
+        quick = self.client.post(reverse('shops:bills'), {'name': 'Anita Rao', 'phone': '9876543210'})
+        self.assertEqual(quick.status_code, 302)
+        direct_url = quick.url
+        normalized_phone = '+919876543210'
+        self.assertFalse(CustomerProfile.objects.filter(phone=normalized_phone).exists())
+
+        form_page = self.client.get(direct_url)
+        self.assertEqual(form_page.status_code, 200)
+        self.assertContains(form_page, 'Anita Rao')
+        self.assertFalse(CustomerProfile.objects.filter(phone=normalized_phone).exists())
+
+        key = uuid4()
+        response = self.client.post(direct_url, self._direct_bill_payload(key=key))
+        self.assertEqual(response.status_code, 302)
+        bill = Bill.objects.get(idempotency_key=key)
+        customer = bill.customer
+        self.assertEqual(bill.shop, self.shop)
+        self.assertEqual(customer.phone, normalized_phone)
+        self.assertEqual(customer.connected_shop, self.shop)
+        self.assertEqual(customer.user.get_full_name(), 'Anita Rao')
+        self.assertEqual(CustomerProfile.objects.filter(phone=normalized_phone, is_deleted=False).count(), 1)
+        self.assertFalse(customer.whatsapp_consent)
+        self.assertFalse(customer.user.has_usable_password())
+        self.assertEqual(bill.coins_earned, 18)
+        self.assertEqual(CoinLedger.objects.filter(bill=bill, entry_type=CoinLedger.EntryType.EARN).count(), 1)
+
+    def test_direct_bill_connects_existing_unconnected_customer_only_after_success(self):
+        existing_user = User.objects.create_user('unconnected-direct-customer', password='StrongPass!482')
+        UserProfile.objects.create(user=existing_user, role=UserProfile.Role.CUSTOMER)
+        profile = CustomerProfile.objects.create(user=existing_user, phone='+919123456789')
+        self.client.force_login(self.owner)
+
+        quick = self.client.post(reverse('shops:bills'), {'name': 'Mira Singh', 'phone': '9123456789'})
+        self.assertEqual(quick.status_code, 302)
+        self.assertIsNone(profile.connected_shop_id)
+        direct_url = quick.url
+        self.assertEqual(self.client.get(direct_url).status_code, 200)
+        self.assertIsNone(profile.connected_shop_id)
+
+        key = uuid4()
+        response = self.client.post(direct_url, self._direct_bill_payload(name='Mira Singh', phone='9123456789', key=key))
+        self.assertEqual(response.status_code, 302)
+        bill = Bill.objects.get(idempotency_key=key)
+        profile.refresh_from_db()
+        existing_user.refresh_from_db()
+        self.assertEqual(bill.customer, profile)
+        self.assertEqual(profile.connected_shop, self.shop)
+        self.assertEqual(existing_user.get_full_name(), 'Mira Singh')
+        self.assertEqual(CustomerProfile.objects.filter(phone__in=('+919123456789', '9123456789'), is_deleted=False).count(), 1)
+
+    def test_quick_bill_uses_existing_other_shop_customer_without_transfer(self):
+        original_shop = self.create_other_shop_and_customer()
+        self.client.force_login(self.owner)
+        response = self.client.post(reverse('shops:bills'), {'name': 'Ignored name', 'phone': '9876500002'})
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse('shops:create_bill_for_customer', args=[self.customer.pk]), response.url)
+        self.assertIn('lookup=', response.url)
+        self.assertEqual(CustomerProfile.objects.filter(phone__in=('+919876500002', '9876500002'), is_deleted=False).count(), 1)
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.connected_shop_id, original_shop.pk)
 
     def test_cross_shop_bill_rejects_both_redemption_inputs_without_ledger_changes(self):
         original_shop = self.create_other_shop_and_customer()
@@ -682,6 +757,26 @@ class BillFlowTests(TestCase):
         self.assertEqual((bill.subtotal, bill.merchant_discount, bill.total_amount), (Decimal('1900.00'), Decimal('100.00'), Decimal('1800.00')))
         self.assertEqual((bill.paid_amount, bill.remaining_amount), (Decimal('1000.00'), Decimal('800.00')))
         self.assertEqual(bill.edit_history.get().after_snapshot['items'][1]['product_name'], 'Second shirt')
+
+    def test_bill_edit_renders_one_catalog_picker_with_ten_name_and_price_suggestions(self):
+        bill, _ = self.create_paid_bill(total='1800.00', payment_received='1000.00')
+        suggestions = [
+            Product.objects.create(shop=self.shop, name=f'Catalog item {index}', price=f'{index * 10}.00')
+            for index in range(2, 11)
+        ]
+        self.client.force_login(self.owner)
+
+        response = self.client.get(reverse('shops:bill_edit', args=[bill.pk]))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.context['catalog_products']), 10)
+        self.assertEqual(response.content.count(b'id="bill-product-picker"'), 1)
+        self.assertNotContains(response, 'bill-product-select')
+        for product in suggestions:
+            self.assertContains(response, product.name)
+            self.assertContains(response, f'₹{product.effective_price}')
+        self.assertContains(response, 'function addItem(product = null)')
+        self.assertContains(response, "wrapper.querySelector('[name$=\"-product\"]').value")
 
     def test_bill_edit_reconciles_when_new_total_is_below_old_paid_amount(self):
         bill, _ = self.create_paid_bill(total='1800.00', payment_received='1800.00')

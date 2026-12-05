@@ -1,25 +1,25 @@
 {% extends 'base.html' %}
 {% block title %}Edit bill {{ bill.bill_number }} · Shop Coin{% endblock %}
 {% block content %}
-<div class="container app-shell py-4">
+<div class="container app-shell py-4 bill-edit-page">
   <a class="back-link" href="{% url 'shops:bill_detail' bill.pk %}"><i class="fa-solid fa-arrow-left"></i> Back to bill</a>
   <section class="panel-card mt-3">
     <span class="eyebrow">{{ bill.shop.name }}</span>
     <h1 class="h3">Edit bill {{ bill.bill_number }}</h1>
     <p>Customer: {{ bill.customer.user.get_full_name|default:'Customer' }} · {{ bill.customer.phone }}</p>
-    <p class="text-muted">Edit window closes {{ edit_deadline|date:'d M Y, H:i:s' }}. Existing coin redemption remains applied; purchase coins are recalculated from the revised actual payment.</p>
+    <p class="text-muted">Edit this bill and retain the audit history. Existing coin redemption remains applied; purchase coins are recalculated from the revised actual payment.</p>
     {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
     <form method="post" id="bill-edit-form" novalidate data-loading>
       {% csrf_token %}
       {{ item_formset.management_form }}
+      <div class="bill-product-suggestion-row mb-3"><label class="form-label" for="bill-product-picker">Add a catalog product</label><select class="form-select" id="bill-product-picker"><option value="">Choose a product suggestion</option>{% for product in catalog_products %}<option value="{{ product.id }}">{{ product.name }} — ₹{{ product.price }}</option>{% endfor %}</select><small class="form-text">Select a suggestion to add it with its current price. You can still edit its name, quantity, and price.</small></div>
       <div id="bill-item-rows" data-prefix="{{ item_formset.prefix }}">
         {% for item_form in item_formset %}
         <div class="bill-edit-item border rounded-4 p-3 mb-3" data-item-row>
-          {% for hidden in item_form.hidden_fields %}{{ hidden }}{% endfor %}
+          {{ item_form.product.as_hidden }}{% for hidden in item_form.hidden_fields %}{{ hidden }}{% endfor %}
           {% if item_form.non_field_errors %}<div class="text-danger">{{ item_form.non_field_errors }}</div>{% endif %}
           <div class="row g-3 align-items-end">
-            <div class="col-12 col-md-4"><label class="form-label">Catalog product (optional)</label>{{ item_form.product }}{{ item_form.product.errors }}</div>
-            <div class="col-12 col-md-4"><label class="form-label">Product name</label>{{ item_form.product_name }}{{ item_form.product_name.errors }}</div>
+            <div class="col-12 col-md-6"><label class="form-label">Product name</label>{{ item_form.product_name }}{{ item_form.product_name.errors }}</div>
             <div class="col-6 col-md-2"><label class="form-label">Quantity</label>{{ item_form.quantity }}{{ item_form.quantity.errors }}</div>
             <div class="col-6 col-md-2"><label class="form-label">Price (₹)</label>{{ item_form.unit_price }}{{ item_form.unit_price.errors }}</div>
             <div class="col-12"><label class="form-check-label">{{ item_form.DELETE }} Remove this line</label>{{ item_form.DELETE.errors }}</div>
@@ -27,7 +27,7 @@
         </div>
         {% endfor %}
       </div>
-      <template id="empty-item-form">{{ item_formset.empty_form.as_p }}</template>
+      <template id="empty-item-form"><div class="row g-3 align-items-end"><div class="col-12 col-md-6"><label class="form-label" for="{{ item_formset.empty_form.product_name.id_for_label }}">Product name</label>{{ item_formset.empty_form.product_name }}</div><div class="col-6 col-md-2"><label class="form-label" for="{{ item_formset.empty_form.quantity.id_for_label }}">Quantity</label>{{ item_formset.empty_form.quantity }}</div><div class="col-6 col-md-2"><label class="form-label" for="{{ item_formset.empty_form.unit_price.id_for_label }}">Price (₹)</label>{{ item_formset.empty_form.unit_price }}</div><div class="col-12"><label class="form-check-label">{{ item_formset.empty_form.DELETE }} Remove this line</label></div></div>{{ item_formset.empty_form.product.as_hidden }}</template>
       <button class="btn btn-outline-brand mb-3" type="button" id="add-bill-item"><i class="fa-solid fa-plus"></i> Add Product</button>
       <hr>
       <div class="row g-3">
@@ -81,16 +81,8 @@
   }
   function bindRow(row) {
     row.querySelectorAll('input,select').forEach(input => input.addEventListener('input', updateTotals));
-    row.querySelectorAll('select.bill-product-select').forEach(select => select.addEventListener('change', () => {
-      const product = products.find(item => String(item.id) === select.value);
-      if (!product) return;
-      const rowEl = select.closest('[data-item-row]');
-      rowEl.querySelector('[name$="-product_name"]').value = product.name;
-      rowEl.querySelector('[name$="-unit_price"]').value = product.discount_price || product.price;
-      updateTotals();
-    }));
   }
-  addButton.addEventListener('click', () => {
+  function addItem(product = null) {
     const index = Number(count.value);
     const html = document.getElementById('empty-item-form').innerHTML.replaceAll('__prefix__', index);
     const wrapper = document.createElement('div');
@@ -100,7 +92,18 @@
     rows.appendChild(wrapper);
     count.value = index + 1;
     bindRow(wrapper);
+    if (product) {
+      wrapper.querySelector('[name$="-product"]').value = String(product.id);
+      wrapper.querySelector('[name$="-product_name"]').value = product.name;
+      wrapper.querySelector('[name$="-unit_price"]').value = product.price;
+    }
     updateTotals();
+  }
+  addButton.addEventListener('click', () => addItem());
+  document.getElementById('bill-product-picker').addEventListener('change', event => {
+    const product = products.find(item => String(item.id) === event.target.value);
+    if (product) addItem(product);
+    event.target.value = '';
   });
   rows.querySelectorAll('[data-item-row]').forEach(bindRow);
   [discountInput, discountMode, paidInput].forEach(input => input.addEventListener('input', updateTotals));

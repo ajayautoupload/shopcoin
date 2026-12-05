@@ -5,15 +5,15 @@
   <a class="back-link" href="{% url 'shops:bills' %}"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Customers</a>
   <header class="page-heading mt-3 bill-heading">
     <span class="eyebrow">{{ shop.name }}</span>
-    <h1>Create bill for {{ customer.user.get_full_name|default:'Customer' }}</h1>
-    <p>{{ customer.phone }} · Bill number and date are generated when submitted.</p>
+    <h1>Create bill for {{ customer_display_name|default:'Customer' }}</h1>
+    <p>{{ customer_phone }} · Bill number and date are generated when submitted.</p>
   </header>
 
   <form method="post" id="bill-form" class="panel-card mt-3 bill-form" data-loading>
     {% csrf_token %}
     {{ form.idempotency_key }}
-  <section class="bill-customer-summary panel-card mt-3" aria-labelledby="bill-customer-title"><h2 id="bill-customer-title" class="h5">Customer Details</h2><div class="bill-customer-summary-body"><span class="bill-customer-avatar" aria-hidden="true">{{ customer.user.first_name|default:customer.phone|slice:':1'|upper }}</span><div><strong data-no-translate>{{ customer.user.get_full_name|default:'Customer' }}</strong><span data-no-translate>{{ customer.phone }}</span><span data-no-translate>{{ customer.user.email|default:'Email not provided' }}</span></div></div>
-    {% if not is_connected_customer %}<p class="alert alert-info mt-3 mb-0" role="status">This customer remains connected to {{ customer.connected_shop.name }}. This shop's bill will not change that connection or award ShopCoins.</p>{% endif %}
+  <section class="bill-customer-summary panel-card mt-3" aria-labelledby="bill-customer-title"><h2 id="bill-customer-title" class="h5">Customer Details</h2><div class="bill-customer-summary-body"><span class="bill-customer-avatar" aria-hidden="true">{{ customer_avatar_initial }}</span><div><strong data-no-translate>{{ customer_display_name|default:'Customer' }}</strong><span data-no-translate>{{ customer_phone }}</span><span data-no-translate>{{ customer_email|default:'Email not provided' }}</span></div></div>
+    {% if not customer %}<p class="alert alert-info mt-3 mb-0" role="status">A customer account will be created and connected to {{ shop.name }} when this bill is successfully saved.</p>{% elif not is_connected_customer %}<p class="alert alert-info mt-3 mb-0" role="status">यह customer किसी दूसरी shop से connected है। This bill will not change that connection or earn or redeem ShopCoins.</p>{% endif %}
     {% if customer_has_whatsapp_consent %}<p class="alert alert-success mt-3 mb-0" role="status">WhatsApp bill updates are enabled for this customer.</p>{% if not customer_has_valid_whatsapp_phone %}<p class="form-text mt-2 mb-0">WhatsApp bill updates are unavailable because this customer has no valid WhatsApp number.</p>{% endif %}
     {% elif can_request_whatsapp_consent and customer_has_valid_whatsapp_phone %}<div class="form-check mt-3"><label class="form-check-label" for="id_request_whatsapp_consent">{{ form.request_whatsapp_consent }} {{ form.request_whatsapp_consent.label }}</label><p class="form-text mb-0">{{ form.request_whatsapp_consent.help_text }}</p>{% for error in form.request_whatsapp_consent.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}</div>
     {% else %}<p class="form-text mt-3 mb-0">WhatsApp bill updates are unavailable because this customer has no valid WhatsApp number.</p>{% endif %}

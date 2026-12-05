@@ -25,6 +25,7 @@ urlpatterns = [
     path('shopkeeper/profile/password/', views.password_change, name='password_change'),
     path('shopkeeper/notifications/', views.placeholder, {'title': 'Notifications'}, name='notifications'),
     path('shopkeeper/bills/', views.bills, name='bills'),
+    path('shopkeeper/bills/direct/', views.create_bill_from_details, name='create_bill_from_details'),
     path('shopkeeper/credits/', views.credit_list, name='credits'),
     path('shopkeeper/credits/create/', views.credit_create, name='credit_create'),
     path('shopkeeper/credits/<int:credit_id>/', views.credit_detail, name='credit_detail'),

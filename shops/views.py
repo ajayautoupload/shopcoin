@@ -9,17 +9,19 @@ from django.db.models import Count, DecimalField, ExpressionWrapper, F, Q, Sum, 
 from django.db.models.functions import Coalesce
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.views.decorators.http import require_http_methods, require_POST
 from accounts.decorators import shopkeeper_required
 from accounts.forms import ShopkeeperCustomerEditForm, ShopkeeperCustomerForm, ShopkeeperProfileForm, _phone_variants
-from accounts.models import CustomerProfile
+from accounts.models import CustomerProfile, UserProfile
 from offers.models import ShopAd
-from .forms import ProductForm, ShopAdForm, ShopForm
+from .forms import BillCustomerDetailsForm, ProductForm, ShopAdForm, ShopForm
 from .models import Product, Shop
-from accounts.services import create_customer_for_shopkeeper, deactivate_customer_account
+from accounts.services import create_customer_for_shopkeeper, deactivate_customer_account, resolve_customer_for_billing
 from .access import get_current_shopkeeper_shop, is_approved_shop, shop_is_owned_by
 from django.utils import timezone
 from decimal import Decimal
+from urllib.parse import urlencode
 from transactions.models import Bill
 from uuid import uuid4
 from django.core.exceptions import ValidationError
@@ -329,12 +331,41 @@ def sales(request):
 
 
 @shopkeeper_required
+@require_http_methods(['GET', 'POST'])
 def bills(request):
     shop = get_current_shopkeeper_shop(request.user)
     if shop is None:
         messages.info(request, 'Create your shop profile before generating bills.')
         return redirect('shops:shop_create')
     query = request.GET.get('q', '').strip()
+    direct_form = BillCustomerDetailsForm(request.POST or None)
+    if request.method == 'POST' and direct_form.is_valid():
+        name = direct_form.cleaned_data['name']
+        phone = direct_form.cleaned_data['phone']
+        matches = list(
+            CustomerProfile.objects.filter(phone__in=_phone_variants(phone))
+            .select_related('user', 'connected_shop', 'user__profile').order_by('pk')[:2]
+        )
+        if len(matches) > 1:
+            direct_form.add_error('phone', 'More than one account matches this mobile number. Ask an administrator to resolve the duplicate records.')
+        elif matches and (matches[0].is_deleted or not matches[0].user.is_active or matches[0].user.profile.is_deleted):
+            direct_form.add_error('phone', 'This mobile number belongs to an inactive or deleted account.')
+        elif matches and matches[0].user.profile.role != UserProfile.Role.CUSTOMER:
+            direct_form.add_error('phone', 'This mobile number belongs to an account that cannot be billed as a customer.')
+        elif matches and matches[0].connected_shop_id == shop.pk:
+            return redirect('shops:create_bill_for_customer', customer_id=matches[0].pk)
+        elif matches and matches[0].connected_shop_id and matches[0].connected_shop_id != shop.pk:
+            external_token = signing.dumps(
+                {'shop_id': shop.pk, 'customer_id': matches[0].pk},
+                salt='shops.cross_shop_bill_lookup', compress=True,
+            )
+            return redirect(f"{reverse('shops:create_bill_for_customer', args=[matches[0].pk])}?lookup={external_token}")
+        else:
+            direct_token = signing.dumps(
+                {'shop_id': shop.pk, 'name': name, 'phone': phone},
+                salt='shops.direct_bill_customer', compress=True,
+            )
+            return redirect(f"{reverse('shops:create_bill_from_details')}?customer={direct_token}")
     customers = CustomerProfile.objects.filter(
         connected_shop=shop, is_deleted=False, user__is_active=True,
         user__profile__role='CUSTOMER', user__profile__is_deleted=False,
@@ -348,6 +379,7 @@ def bills(request):
     external_lookup_token = ''
     ambiguous_phone_match = False
     unconnected_customer_match = False
+    unconnected_lookup_token = ''
     digits = ''.join(character for character in query if character.isdigit())
     if len(digits) >= 10:
         phone_matches = list(CustomerProfile.objects.filter(
@@ -359,9 +391,14 @@ def bills(request):
         elif phone_matches:
             matched = phone_matches[0]
             if matched.connected_shop_id is None:
-                # Keep the existing connection policy: do not attach or bill
-                # an account that has no connected shop.
                 unconnected_customer_match = True
+                unconnected_lookup_token = signing.dumps(
+                    {
+                        'shop_id': shop.pk,
+                        'name': matched.user.get_full_name().strip() or matched.user.username,
+                        'phone': matched.phone,
+                    }, salt='shops.direct_bill_customer', compress=True,
+                )
             elif matched.connected_shop_id != shop.pk:
                 external_customer = matched
                 external_lookup_token = signing.dumps(
@@ -374,6 +411,7 @@ def bills(request):
         'external_customer': external_customer, 'external_lookup_token': external_lookup_token,
         'ambiguous_phone_match': ambiguous_phone_match,
         'unconnected_customer_match': unconnected_customer_match,
+        'unconnected_lookup_token': unconnected_lookup_token, 'direct_form': direct_form,
     })
 
 
@@ -381,6 +419,33 @@ def bills(request):
 @transaction.atomic
 @require_http_methods(['GET', 'POST'])
 def create_bill_for_customer(request, customer_id):
+    return _create_bill_form(request, customer_id=customer_id)
+
+
+@shopkeeper_required
+@transaction.atomic
+@require_http_methods(['GET', 'POST'])
+def create_bill_from_details(request):
+    shop = get_current_shopkeeper_shop(request.user)
+    if shop is None or not is_approved_shop(shop):
+        messages.info(request, 'An approved shop is required to generate a bill.')
+        return redirect('shops:dashboard')
+    try:
+        details = signing.loads(
+            request.GET.get('customer', ''), salt='shops.direct_bill_customer', max_age=30 * 60,
+        )
+    except (BadSignature, SignatureExpired):
+        raise Http404
+    if details.get('shop_id') != shop.pk:
+        raise Http404
+    name = ' '.join(str(details.get('name', '')).split())[:150]
+    phone = str(details.get('phone', '')).strip()
+    if not name or not phone:
+        raise Http404
+    return _create_bill_form(request, direct_customer={'name': name, 'phone': phone})
+
+
+def _create_bill_form(request, *, customer_id=None, direct_customer=None):
     from uuid import uuid4
     from django.core.exceptions import ValidationError
     from transactions.forms import BillDetailsForm, BillItemFormSet
@@ -391,13 +456,36 @@ def create_bill_for_customer(request, customer_id):
     if shop is None or not is_approved_shop(shop):
         messages.info(request, 'An approved shop is required to generate a bill.')
         return redirect('shops:dashboard')
-    customer = get_object_or_404(
-        CustomerProfile.objects.select_related('user', 'connected_shop'),
-        pk=customer_id, is_deleted=False,
-        user__is_active=True, user__profile__role='CUSTOMER', user__profile__is_deleted=False,
-    )
-    is_connected_customer = customer.connected_shop_id == shop.pk
-    if not is_connected_customer:
+    customer = None
+    if direct_customer is None:
+        customer = get_object_or_404(
+            CustomerProfile.objects.select_related('user', 'connected_shop'),
+            pk=customer_id, is_deleted=False,
+            user__is_active=True, user__profile__role='CUSTOMER', user__profile__is_deleted=False,
+        )
+    is_connected_customer = customer is None or customer.connected_shop_id == shop.pk
+    if direct_customer is not None:
+        possible_matches = list(CustomerProfile.objects.filter(
+            phone__in=_phone_variants(direct_customer['phone']),
+        ).select_related('user', 'connected_shop', 'user__profile').order_by('pk')[:2])
+        if len(possible_matches) > 1:
+            raise Http404
+        if possible_matches:
+            matched = possible_matches[0]
+            if matched.is_deleted or matched.user.profile.is_deleted or not matched.user.is_active:
+                raise Http404
+            if matched.connected_shop_id == shop.pk:
+                return redirect('shops:create_bill_for_customer', customer_id=matched.pk)
+            if matched.connected_shop_id and matched.connected_shop_id != shop.pk:
+                token = signing.dumps(
+                    {'shop_id': shop.pk, 'customer_id': matched.pk},
+                    salt='shops.cross_shop_bill_lookup', compress=True,
+                )
+                url = reverse('shops:create_bill_for_customer', args=[matched.pk])
+                return redirect(f'{url}?{urlencode({"lookup": token})}')
+            direct_customer['name'] = matched.user.get_full_name().strip() or direct_customer['name']
+            direct_customer['phone'] = matched.phone
+    elif not is_connected_customer:
         try:
             lookup = signing.loads(
                 request.GET.get('lookup', ''),
@@ -432,6 +520,7 @@ def create_bill_for_customer(request, customer_id):
     if request.method == 'POST':
         form = BillDetailsForm(
             request.POST, shop=shop, customer=customer,
+            customer_phone=direct_customer['phone'] if direct_customer else None,
             allow_whatsapp_consent=is_connected_customer, **form_redemption_options,
         )
         item_formset = BillItemFormSet(request.POST, prefix='items', form_kwargs={'shop': shop})
@@ -443,21 +532,33 @@ def create_bill_for_customer(request, customer_id):
                 form.add_error('discount', 'Discount cannot be greater than the subtotal.')
             else:
                 bill = None
+                bill_customer = customer
                 try:
-                    bill, created = create_bill(
-                        shopkeeper=request.user, shop=shop, customer_id=customer.pk,
-                        idempotency_key=form.cleaned_data['idempotency_key'],
-                        discount=discount, items=[line.cleaned_data for line in active_forms],
-                        payment_received=form.cleaned_data.get('payment_received'),
-                        redemption_to_apply=form.cleaned_data.get('redemption_to_apply'),
-                        redemption_coins=form.cleaned_data.get('redemption_coins') or 0,
-                        grant_whatsapp_consent=form.cleaned_data.get('request_whatsapp_consent') is True,
-                        allow_cross_shop=not is_connected_customer,
-                    )
+                    with transaction.atomic():
+                        actual_customer = customer
+                        if actual_customer is None:
+                            actual_customer = resolve_customer_for_billing(
+                                request.user, shop, name=direct_customer['name'], phone=direct_customer['phone'],
+                            )
+                        bill_customer = actual_customer
+                        actual_is_connected = actual_customer.connected_shop_id == shop.pk
+                        bill, created = create_bill(
+                            shopkeeper=request.user, shop=shop, customer_id=actual_customer.pk,
+                            idempotency_key=form.cleaned_data['idempotency_key'],
+                            discount=discount, items=[line.cleaned_data for line in active_forms],
+                            payment_received=form.cleaned_data.get('payment_received'),
+                            redemption_to_apply=form.cleaned_data.get('redemption_to_apply'),
+                            redemption_coins=form.cleaned_data.get('redemption_coins') or 0,
+                            grant_whatsapp_consent=form.cleaned_data.get('request_whatsapp_consent') is True,
+                            allow_cross_shop=not actual_is_connected,
+                        )
                 except IntegrityError:
-                    bill = Bill.objects.filter(
-                        idempotency_key=form.cleaned_data['idempotency_key'], shop=shop, customer=customer,
-                    ).first()
+                    bill_query = Bill.objects.filter(
+                        idempotency_key=form.cleaned_data['idempotency_key'], shop=shop,
+                    )
+                    if bill_customer is not None:
+                        bill_query = bill_query.filter(customer=bill_customer)
+                    bill = bill_query.first()
                     if bill is None:
                         raise
                     created = False
@@ -474,11 +575,17 @@ def create_bill_for_customer(request, customer_id):
         form = BillDetailsForm(
             initial={'idempotency_key': uuid4(), 'discount': Decimal('0.00')},
             shop=shop, customer=customer,
+            customer_phone=direct_customer['phone'] if direct_customer else None,
             allow_whatsapp_consent=is_connected_customer, **form_redemption_options,
         )
         item_formset = BillItemFormSet(prefix='items', form_kwargs={'shop': shop})
     return render(request, 'shopkeeper/bill_form.html', {
-        'shop': shop, 'customer': customer, 'form': form, 'item_formset': item_formset,
+        'shop': shop, 'customer': customer,
+        'customer_display_name': customer.user.get_full_name().strip() if customer else direct_customer['name'],
+        'customer_phone': customer.phone if customer else direct_customer['phone'],
+        'customer_email': customer.user.email if customer else '',
+        'customer_avatar_initial': (customer.user.first_name if customer else direct_customer['name'])[:1].upper(),
+        'form': form, 'item_formset': item_formset,
         'has_active_coin_rule': has_active_coin_rule, 'has_previous_bill': has_previous_bill,
         'coin_summary': coin_summary, 'available_redemption_coins': available_redemption_coins,
         'can_apply_redemption': can_apply_redemption,
@@ -559,9 +666,13 @@ def bill_edit(request, bill_id):
     else:
         form = BillEditForm(initial={'discount': bill.merchant_discount, 'discount_mode': 'fixed', 'paid_amount': bill.paid_amount}, bill_total=bill.total_amount)
         item_formset = BillItemFormSet(prefix='items', initial=initial_items, form_kwargs={'shop': bill.shop})
+    catalog_products = [
+        {'id': product.pk, 'name': product.name, 'price': str(product.effective_price)}
+        for product in Product.objects.filter(shop=bill.shop, is_active=True).only('id', 'name', 'price', 'discount_price').order_by('name')
+    ]
     return render(request, 'shopkeeper/bill_edit.html', {
         'bill': bill, 'form': form, 'item_formset': item_formset, 'edit_deadline': deadline,
-        'catalog_products': list(Product.objects.filter(shop=bill.shop, is_active=True).values('id', 'name', 'discount_price', 'price')),
+        'catalog_products': catalog_products,
     })
 
 

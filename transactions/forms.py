@@ -34,10 +34,12 @@ class BillDetailsForm(forms.Form):
     )
     redemption_to_apply = forms.ModelChoiceField(queryset=CoinRedemption.objects.none(), required=False, label='Apply confirmed coins from an earlier bill')
 
-    def __init__(self, *args, shop, customer, available_redemption_coins=0, allow_redemption_apply=False, allow_whatsapp_consent=True, **kwargs):
+    def __init__(self, *args, shop, customer=None, customer_phone=None, available_redemption_coins=0, allow_redemption_apply=False, allow_whatsapp_consent=True, **kwargs):
         super().__init__(*args, **kwargs)
-        self.customer_has_whatsapp_consent = bool(customer.whatsapp_consent)
-        self.customer_has_valid_whatsapp_phone = is_valid_whatsapp_phone(customer.phone)
+        self.customer_has_whatsapp_consent = bool(customer and customer.whatsapp_consent)
+        self.customer_has_valid_whatsapp_phone = is_valid_whatsapp_phone(
+            customer.phone if customer else customer_phone,
+        )
         if self.customer_has_whatsapp_consent:
             self.fields.pop('request_whatsapp_consent')
         elif not allow_whatsapp_consent:
