@@ -8,7 +8,7 @@
 .landing-subheading{max-width:540px;font-size:clamp(1.15rem,2.2vw,1.42rem);line-height:1.45;font-weight:650;letter-spacing:-.025em;color:#2a463a;margin-bottom:.8rem}
 .landing-description{max-width:525px;color:#66756e;font-size:1rem;line-height:1.75}
 .landing-actions{display:flex;flex-wrap:wrap;gap:.8rem;margin-top:1.8rem}
-.landing-actions .btn{min-height:56px;display:inline-flex;align-items:center;justify-content:center;padding:.85rem 1.2rem;border-radius:13px;font-size:.98rem;font-weight:700;box-shadow:0 8px 20px #145f4c15}
+.landing-actions .btn{min-height:56px;display:inline-flex;align-items:center;justify-content:center;padding:.85rem 1.2rem;border-radius:13px;font-size:.98rem;font-weight:700;box-shadow:0 8px 20px var(--sc-brand)15}
 .landing-actions .btn-outline-brand{background:#ffffff9c}
 .landing-trust{display:flex;align-items:center;gap:.5rem;color:#728079;font-size:.83rem;margin-top:1.2rem}
 .landing-trust i{color:var(--brand)}

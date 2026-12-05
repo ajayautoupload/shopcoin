@@ -92,7 +92,7 @@
 .invoice-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; }
 .invoice-card { min-width:0; padding:1rem; border:1px solid var(--line); border-radius:18px; background:var(--surface,#fff); box-shadow:0 8px 24px rgba(20,60,45,.04); }
 .invoice-card-head { display:flex; align-items:center; gap:.75rem; min-width:0; }
-.invoice-mark { display:grid; place-items:center; flex:0 0 42px; width:42px; height:42px; border-radius:13px; color:var(--brand); background:var(--brand-soft,#eaf4ef); }
+.invoice-mark { display:grid; place-items:center; flex:0 0 42px; width:42px; height:42px; border-radius:13px; color:var(--brand); background:var(--brand-soft,var(--sc-secondary-soft)); }
 .invoice-identity { display:grid; min-width:0; flex:1; gap:.15rem; }
 .invoice-identity strong,.invoice-identity small { overflow-wrap:anywhere; }
 .invoice-identity small,.invoice-facts dt { color:var(--muted); font-size:.8rem; }
@@ -133,7 +133,7 @@
 .credit-bill-row > a { grid-column:2; grid-row:1 / span 2; }
 .bill-customer-summary { padding:1rem; }
 .bill-customer-summary-body { display:flex; align-items:center; gap:.8rem; }
-.bill-customer-avatar { display:grid; place-items:center; flex:0 0 42px; width:42px; height:42px; border-radius:50%; background:#eaf4ef; color:var(--brand); font-weight:700; }
+.bill-customer-avatar { display:grid; place-items:center; flex:0 0 42px; width:42px; height:42px; border-radius:50%; background:var(--sc-secondary-soft); color:var(--brand); font-weight:700; }
 .bill-customer-summary-body > div { display:grid; min-width:0; }
 .bill-customer-summary-body span:not(.bill-customer-avatar) { color:var(--muted); overflow-wrap:anywhere; }
 .bill-section-title { margin:.25rem 0 .65rem; color:var(--brand); font-size:.8rem; letter-spacing:.09em; }

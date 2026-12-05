@@ -86,6 +86,16 @@ class LoginForm(AuthenticationForm):
         widget=forms.TextInput(attrs={'autocomplete': 'username', 'inputmode': 'tel'}),
     )
 
+    def confirm_login_allowed(self, user):
+        """Keep customer accounts on the dedicated mobile-only login route."""
+        super().confirm_login_allowed(user)
+        profile = getattr(user, 'profile', None)
+        if profile and profile.role == UserProfile.Role.CUSTOMER:
+            raise forms.ValidationError(
+                'Customer accounts must sign in with their registered mobile number.',
+                code='customer_password_login_disabled',
+            )
+
 
 class CustomerLoginForm(forms.Form):
     mobile_number = forms.CharField(
@@ -93,15 +103,8 @@ class CustomerLoginForm(forms.Form):
         max_length=16,
         validators=[CustomerProfile._meta.get_field('phone').validators[0]],
         widget=forms.TextInput(attrs={
-            'class': 'form-control form-control-lg', 'inputmode': 'tel',
+            'class': 'form-control form-control-lg', 'inputmode': 'tel', 'pattern': r'\+?[0-9]{10,15}',
             'autocomplete': 'tel', 'placeholder': 'Enter your mobile number',
-        }),
-    )
-    password = forms.CharField(
-        label='Password', strip=False,
-        widget=forms.PasswordInput(attrs={
-            'class': 'form-control form-control-lg', 'autocomplete': 'current-password',
-            'placeholder': 'Enter your password',
         }),
     )
 
@@ -110,16 +113,26 @@ class CustomerLoginForm(forms.Form):
         self.user_cache = None
         super().__init__(*args, **kwargs)
 
-    def clean(self):
-        cleaned = super().clean()
-        mobile = cleaned.get('mobile_number')
-        password = cleaned.get('password')
-        if mobile and password:
-            from .backends import MobileOrUsernameBackend
-            self.user_cache = MobileOrUsernameBackend().authenticate_customer_mobile(mobile, password)
-            if self.user_cache is None:
-                raise forms.ValidationError('Mobile number or password is incorrect.')
-        return cleaned
+    def clean_mobile_number(self):
+        from .models import UserProfile
+        mobile = self.cleaned_data['mobile_number'].strip()
+        matches = list(
+            CustomerProfile.objects.filter(
+                phone__in=_phone_variants(mobile),
+                is_deleted=False,
+                user__is_active=True,
+                user__profile__role=UserProfile.Role.CUSTOMER,
+                user__profile__is_deleted=False,
+                connected_shop__isnull=False,
+            ).select_related('user', 'user__profile', 'connected_shop').order_by('pk')[:2]
+        )
+        # Never guess which record to use when legacy records have variant
+        # phone formats that evade the canonical unique-phone constraint.
+        if len(matches) != 1:
+            raise forms.ValidationError('No active customer account is registered with this mobile number.')
+        self.user_cache = matches[0].user
+        self.user_cache.backend = 'accounts.backends.MobileOrUsernameBackend'
+        return mobile
 
     def get_user(self):
         return self.user_cache

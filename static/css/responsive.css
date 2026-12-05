@@ -311,11 +311,11 @@ body:has(.bottom-nav) .main-content {
 .credit-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .65rem; margin: 1rem 0; }
 .credit-facts span { display: grid; gap: .2rem; color: #69736f; font-size: .9rem; }
 .credit-facts b { color: #17231f; font-size: 1rem; }
-.credit-summary > strong { display: block; font-size: clamp(2rem, 9vw, 3rem); color: #136c55; }
+.credit-summary > strong { display: block; font-size: clamp(2rem, 9vw, 3rem); color: var(--sc-brand); }
 .udhar-dashboard-card { min-width: 0; }
 .udhar-metric { display: flex; height: 100%; min-width: 0; flex-direction: column; justify-content: space-between; gap: .55rem; padding: 1rem; border: 1px solid var(--sc-border, #dce8e3); border-radius: 1rem; background: var(--sc-surface, #fff); }
 .udhar-metric > span { color: #69736f; font-size: .92rem; line-height: 1.35; }
-.udhar-metric > strong { color: var(--sc-brand, #136c55); font-size: clamp(1.35rem, 3vw, 1.8rem); overflow-wrap: anywhere; }
+.udhar-metric > strong { color: var(--sc-brand, #294c73); font-size: clamp(1.35rem, 3vw, 1.8rem); overflow-wrap: anywhere; }
 .credit-payment { display: grid; grid-template-columns: auto 1fr; gap: .2rem .75rem; padding: .75rem 0; border-top: 1px solid #e4e9e6; }
 .credit-payment span { text-align: right; color: #69736f; }
 .credit-payment small { grid-column: 1 / -1; color: #69736f; overflow-wrap: anywhere; }
@@ -363,7 +363,7 @@ html[data-theme="dark"] .customer-sticky-search { background: rgba(25, 37, 31, .
 .profile-head-icon:hover, .profile-head-icon:focus-visible { background: var(--soft); }
 .sc-navigation-loader { position: fixed; z-index: 2000; inset: 0 0 auto; height: 3px; overflow: hidden; opacity: 0; pointer-events: none; transition: opacity .12s ease; }
 .sc-navigation-loader.is-visible { opacity: 1; }
-.sc-navigation-loader::after { content: ""; display: block; width: 38%; height: 100%; border-radius: 999px; background: var(--brand, #136c55); box-shadow: 0 0 10px rgba(19,108,85,.35); transform: translateX(-110%); }
+.sc-navigation-loader::after { content: ""; display: block; width: 38%; height: 100%; border-radius: 999px; background: var(--brand, var(--sc-brand)); box-shadow: 0 0 10px rgba(19,108,85,.35); transform: translateX(-110%); }
 .sc-navigation-loader.is-visible::after { animation: sc-page-loading 1s ease-in-out infinite; }
 @keyframes sc-page-loading { to { transform: translateX(300%); } }
 @media (max-width: 767.98px) {

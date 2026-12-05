@@ -14,7 +14,7 @@ h1,h2,h3,h4,h5,h6{font-family:Inter,"Segoe UI",Roboto,Arial,sans-serif;line-heig
 .site-preferences-panel>strong{font-size:.78rem;color:#66736e;margin-top:.2rem}
 .preference-options{display:flex;gap:.4rem}
 .preference-options button{flex:1;border:1px solid #dce6e1;background:#fff;color:#182521;border-radius:8px;padding:.45rem .35rem;font-size:.82rem}
-.preference-options button[aria-pressed="true"]{border-color:#136c55;background:#e8f3ee;color:#0c4d3d;font-weight:700}
+.preference-options button[aria-pressed="true"]{border-color:var(--sc-brand);background:var(--sc-secondary-soft);color:var(--sc-brand-strong);font-weight:700}
 html[data-theme="dark"]{color-scheme:dark;--ink:#edf4f0;--muted:#b1c0b8;--line:#34463e;--soft:#1b2923;background:#121a16}
 html[data-theme="dark"] body{background:#121a16;color:#edf4f0}
 html[data-theme="dark"] .navbar,html[data-theme="dark"] .site-footer,html[data-theme="dark"] .bottom-nav{background:#18231e!important;color:#edf4f0;border-color:#34463e!important}

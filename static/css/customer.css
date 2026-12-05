@@ -27,7 +27,7 @@
     place-items: center;
     flex: 0 0 40px;
     overflow: hidden;
-    background: #eaf4ef;
+    background: var(--sc-secondary-soft);
     color: var(--brand);
     font-size: 1rem;
     text-decoration: none;
@@ -211,7 +211,7 @@
     place-items: center;
     width: 44px;
     height: 44px;
-    background: #eaf4ef;
+    background: var(--sc-secondary-soft);
     color: var(--brand);
     border-radius: 14px;
     margin: 0 auto .75rem;
@@ -297,7 +297,7 @@
     width: 36px;
     height: 36px;
     border-radius: 50%;
-    background: #eaf4ef;
+    background: var(--sc-secondary-soft);
     color: var(--brand);
     font-weight: 750
 }
@@ -445,7 +445,7 @@
     overflow: hidden;
     display: grid;
     place-items: center;
-    background: #eaf4ef;
+    background: var(--sc-secondary-soft);
     color: var(--brand);
     font-size: 1.25rem
 }
@@ -657,7 +657,7 @@
     box-sizing: border-box;
     border-radius: 50%;
     overflow: hidden;
-    background: #eaf4ef;
+    background: var(--sc-secondary-soft);
     color: var(--brand);
 }
 .customer-list-avatar > i {
@@ -772,7 +772,7 @@
     place-items: center;
     width: 38px;
     height: 38px;
-    background: #eaf4ef;
+    background: var(--sc-secondary-soft);
     color: var(--brand);
     border-radius: 12px
 }
@@ -942,7 +942,7 @@
 
 .shop-ad-image {
     height: 145px;
-    background: #eaf4ef
+    background: var(--sc-secondary-soft)
 }
 
 .shop-ad-image img {
@@ -979,7 +979,7 @@
     height: 175px;
     margin-top: 1rem;
     border-radius: 20px;
-    background: #eaf4ef
+    background: var(--sc-secondary-soft)
 }
 
 .shop-banner img {

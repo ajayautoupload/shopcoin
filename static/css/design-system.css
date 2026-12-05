@@ -1,21 +1,28 @@
 :root {
-  --sc-brand: #136c55;
-  --sc-brand-strong: #0c4d3d;
-  --sc-accent: #e2ae38;
-  --sc-ink: #182521;
-  --sc-muted: #66736e;
-  --sc-bg: #f7faf8;
+  --sc-brand: #294c73;
+  --sc-brand-strong: #1d3857;
+  --sc-secondary: #2a7f82;
+  --sc-secondary-soft: #e8f2f3;
+  --sc-accent: #e8ae43;
+  --sc-ink: #1c2a3a;
+  --sc-muted: #65758a;
+  --sc-bg: #f3f6fa;
   --sc-surface: #ffffff;
-  --sc-border: #e1eae5;
-  --sc-success: #24764e;
-  --sc-warning: #9a6815;
-  --sc-danger: #b43743;
+  --sc-border: #dbe3ed;
+  --sc-success: #2e7650;
+  --sc-warning: #966307;
+  --sc-danger: #b3444e;
   --brand: var(--sc-brand);
   --brand-dark: var(--sc-brand-strong);
   --ink: var(--sc-ink);
   --muted: var(--sc-muted);
   --line: var(--sc-border);
-  --soft: #f0f6f2;
+  --soft: #eaf0f7;
+  --brand-soft: var(--sc-secondary-soft);
+  --bs-primary: var(--sc-brand);
+  --bs-success: var(--sc-success);
+  --bs-warning: var(--sc-warning);
+  --bs-danger: var(--sc-danger);
 }
 
 body {
@@ -80,6 +87,57 @@ a:focus-visible {
   max-width: 100%;
 }
 
+.navbar.bg-white,
+.bottom-nav {
+  color: var(--sc-ink);
+  background-color: var(--sc-surface) !important;
+  border-color: var(--sc-border) !important;
+}
+
+.brand-mark,
+.feature-icon,
+.balance-icon,
+.empty-state > span,
+.quick-scan {
+  color: var(--sc-secondary);
+  background-color: var(--sc-secondary-soft);
+}
+
+.btn-brand,
+.btn-brand:hover,
+.btn-brand:focus-visible {
+  color: #fff;
+  background-color: var(--sc-brand);
+  border-color: var(--sc-brand);
+}
+.btn-brand:hover,
+.btn-brand:focus-visible { background-color: var(--sc-brand-strong); border-color: var(--sc-brand-strong); }
+.btn-outline-brand { color: var(--sc-brand); border-color: var(--sc-brand); }
+.btn-outline-brand:hover,
+.btn-outline-brand:focus-visible { color: #fff; background-color: var(--sc-brand); border-color: var(--sc-brand); }
+.text-brand,
+.eyebrow,
+.status-banner > i { color: var(--sc-brand) !important; }
+.balance-card { background: linear-gradient(130deg, var(--sc-brand), var(--sc-brand-strong)); }
+.balance-label,
+.balance-caption { color: #e5edf5; }
+.hero,
+.landing-hero { background: linear-gradient(135deg, #f3f6fa 0%, #e8eff6 100%); }
+.hero-orbit { border-color: #cbd8e6; }
+.audience-card:not(.audience-dark) { background: #eaf0f7; }
+.status-banner { color: #2d4b69; background: #eaf0f7; border-color: #d5e0ec; }
+.quick-action { background-color: var(--sc-surface); border-color: var(--sc-border); }
+.site-preferences summary { color: var(--sc-brand); border-color: var(--sc-border); }
+.site-preferences summary:hover,
+.site-preferences[open] summary { background: var(--sc-secondary-soft); }
+
+.shopkeeper-bills-page .customer-sticky-search {
+  position: sticky;
+  top: calc(64px + .4rem);
+  z-index: 1020;
+  background: color-mix(in srgb, var(--sc-surface) 96%, transparent);
+}
+
 img,
 video,
 canvas,
@@ -98,12 +156,13 @@ svg {
 }
 
 html[data-theme="dark"] {
-  --sc-ink: #edf4f0;
-  --sc-muted: #aab9b1;
-  --sc-bg: #101a15;
-  --sc-surface: #19251f;
-  --sc-border: #34463c;
-  --soft: #20372c;
+  --sc-ink: #edf2f8;
+  --sc-muted: #acb9c9;
+  --sc-bg: #111b29;
+  --sc-surface: #1b293b;
+  --sc-border: #33465f;
+  --soft: #24364c;
+  --sc-secondary-soft: #203b4b;
 }
 
 html[data-theme="dark"] body,
@@ -125,7 +184,7 @@ html[data-theme="dark"] .container.app-shell .card {
 html[data-theme="dark"] .form-control,
 html[data-theme="dark"] .form-select {
   color: var(--sc-ink);
-  background-color: #142019;
+  background-color: #152236;
   border-color: var(--sc-border);
 }
 
@@ -134,3 +193,15 @@ html[data-theme="dark"] .table {
   --bs-table-bg: var(--sc-surface);
   --bs-table-border-color: var(--sc-border);
 }
+
+html[data-theme="dark"] .navbar.bg-white,
+html[data-theme="dark"] .bottom-nav { background-color: var(--sc-surface) !important; color: var(--sc-ink); }
+html[data-theme="dark"] .hero,
+html[data-theme="dark"] .landing-hero { background: linear-gradient(135deg, #17263a 0%, #1b3047 100%); }
+html[data-theme="dark"] .hero .lead,
+html[data-theme="dark"] .landing-subheading,
+html[data-theme="dark"] .landing-description { color: var(--sc-muted); }
+html[data-theme="dark"] .audience-card:not(.audience-dark),
+html[data-theme="dark"] .status-banner,
+html[data-theme="dark"] .quick-scan { color: var(--sc-ink); background: var(--sc-secondary-soft); border-color: var(--sc-border); }
+html[data-theme="dark"] .quick-action { color: var(--sc-ink); background: var(--sc-surface); border-color: var(--sc-border); }

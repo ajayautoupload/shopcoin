@@ -3,6 +3,7 @@ from datetime import timedelta
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 import unittest
+from pathlib import Path
 from uuid import uuid4
 from urllib.parse import urlencode
 
@@ -298,6 +299,20 @@ class BillFlowTests(TestCase):
         self.assertFalse(customer.user.has_usable_password())
         self.assertEqual(bill.coins_earned, 18)
         self.assertEqual(CoinLedger.objects.filter(bill=bill, entry_type=CoinLedger.EntryType.EARN).count(), 1)
+
+    def test_bill_customer_search_is_first_and_details_are_the_only_entry_fields(self):
+        self.client.force_login(self.owner)
+        response = self.client.get(reverse('shops:bills'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'customer-sticky-search bill-customer-search')
+        self.assertContains(response, 'name="name"')
+        self.assertContains(response, 'name="phone"')
+        self.assertNotContains(response, 'Choose a connected customer or find an existing account')
+        body = response.content.decode()
+        self.assertLess(body.index('id="bill-customer-search"'), body.index('id="id_name"'))
+        self.assertLess(body.index('id="id_name"'), body.index('id="id_phone"'))
+        design_css = (Path(__file__).resolve().parent.parent / 'static' / 'css' / 'design-system.css').read_text(encoding='utf-8')
+        self.assertIn('.shopkeeper-bills-page .customer-sticky-search {\n  position: sticky;', design_css)
 
     def test_direct_bill_connects_existing_unconnected_customer_only_after_success(self):
         existing_user = User.objects.create_user('unconnected-direct-customer', password='StrongPass!482')

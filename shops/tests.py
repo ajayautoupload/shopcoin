@@ -107,6 +107,9 @@ class ShopFlowTests(TestCase):
         self.assertIn('.chat-back{display:inline-flex', chat_css)
         self.assertIn('.chat-shell.has-conversation .chat-compose{position:sticky;bottom:0', chat_css)
         self.assertIn('.broadcast-panel{position:absolute;top:.45rem;right:0', chat_css)
+        self.assertIn('.chat-search {\n  position: sticky;', chat_css)
+        self.assertIn('overflow-y: auto;\n  overscroll-behavior: contain;', chat_css)
+        self.assertIn('.chat-shell.has-conversation .chat-messages { min-height: 0; }', chat_css)
 
     def test_chat_avatar_falls_back_to_initials_and_composer_uses_available_width(self):
         root = Path(__file__).resolve().parent.parent
@@ -123,8 +126,11 @@ class ShopFlowTests(TestCase):
         design_css = (root / 'static' / 'css' / 'design-system.css').read_text(encoding='utf-8')
         self.assertNotIn("include 'includes/footer.html'", base_template)
         self.assertIn("css/design-system.css", base_template)
-        for token in ('--sc-brand:', '--sc-accent:', '--sc-bg:', '--sc-success:', '--sc-warning:', '--sc-danger:'):
+        for token in ('--sc-brand:', '--sc-secondary:', '--sc-accent:', '--sc-bg:', '--sc-surface:', '--sc-ink:', '--sc-border:', '--sc-success:', '--sc-warning:', '--sc-danger:'):
             self.assertIn(token, design_css)
+        self.assertIn('--sc-brand: #294c73;', design_css)
+        self.assertIn('--sc-secondary: #2a7f82;', design_css)
+        self.assertNotIn('--sc-brand: #136c55;', design_css)
         self.assertIn('.container.app-shell {\n  width: 100%;', design_css)
 
     def test_shopkeeper_profile_updates_user_and_shop_details(self):

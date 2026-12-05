@@ -1,4 +1,4 @@
-.notification-bell{position:relative;display:inline-flex;align-items:center;justify-content:center;width:2.65rem;height:2.65rem;border:1px solid var(--sc-border,#d8e4df);border-radius:50%;color:var(--sc-brand,#136c55);text-decoration:none;flex:0 0 auto}
+.notification-bell{position:relative;display:inline-flex;align-items:center;justify-content:center;width:2.65rem;height:2.65rem;border:1px solid var(--sc-border,#d8e4df);border-radius:50%;color:var(--sc-brand,#294c73);text-decoration:none;flex:0 0 auto}
 .notification-bell-form{display:flex;align-items:center;margin-block:0}
 button.notification-bell{padding:0;background:var(--sc-surface,#fff);cursor:pointer}
 .notification-bell i{font-size:1.15rem}
@@ -7,6 +7,6 @@ button.notification-bell{padding:0;background:var(--sc-surface,#fff);cursor:poin
 .notification-card{padding:1rem 0;border-bottom:1px solid var(--sc-border,#d8e4df)}
 .notification-card:first-child{padding-top:0}
 .notification-card:last-child{border-bottom:0;padding-bottom:0}
-.notification-unread{border-left:3px solid var(--sc-brand,#136c55);padding-left:1rem}
+.notification-unread{border-left:3px solid var(--sc-brand,#294c73);padding-left:1rem}
 .notification-message{white-space:normal;overflow-wrap:anywhere}
 @media(max-width:991.98px){.notification-bell{margin-left:auto;margin-right:.5rem}.notification-message{font-size:.95rem}}
