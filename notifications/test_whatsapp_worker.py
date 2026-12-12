@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 import requests
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
-from django.db import close_old_connections, connection
+from django.db import connection, connections
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
@@ -93,6 +93,26 @@ class WhatsAppWorkerTests(TestCase):
         self.assertEqual(self.message.error_code, 'META_190')
         self.assertEqual(self.message.retry_count, 0)
         self.assertIsNone(self.message.next_retry_at)
+        post.assert_called_once()
+
+    @patch('notifications.whatsapp.requests.post')
+    def test_paid_message_account_access_error_is_not_automatically_retried(self, post):
+        post.return_value = self.response(400, {
+            'error': {
+                'message': 'Viewer cannot access the provided Paid Message Account',
+                'type': 'OAuthException',
+                'code': 10,
+                'fbtrace_id': 'FTracePaidAccountTest',
+            },
+        })
+        call_command('process_whatsapp_outbox', '--once', stdout=StringIO())
+        self.message.refresh_from_db()
+        self.assertEqual(self.message.status, WhatsAppMessage.Status.FAILED)
+        self.assertEqual(self.message.error_code, 'META_10')
+        self.assertEqual(self.message.retry_count, 0)
+        self.assertIsNone(self.message.next_retry_at)
+        self.assertIn('Paid Message Account', self.message.error_details)
+        self.assertEqual(self.message.provider_response['error']['fbtrace_id'], 'FTracePaidAccountTest')
         post.assert_called_once()
 
     @patch('notifications.whatsapp.requests.post')
@@ -205,12 +225,12 @@ class WhatsAppWorkerConcurrencyTests(TransactionTestCase):
         start = Barrier(2)
 
         def claim_in_worker():
-            close_old_connections()
+            connections.close_all()
             try:
                 start.wait(timeout=5)
                 return claim_outbox_batch(batch_size=1)
             finally:
-                close_old_connections()
+                connections.close_all()
 
         with ThreadPoolExecutor(max_workers=2) as executor:
             results = list(executor.map(lambda _index: claim_in_worker(), range(2)))

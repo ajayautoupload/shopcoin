@@ -130,6 +130,18 @@ class WhatsAppAdminDashboardTests(TestCase):
         self.assertEqual(attempt.trigger, WhatsAppMessageAttempt.Trigger.ADMIN_RETRY)
         self.assertEqual(attempt.initiated_by, self.admin)
 
+    def test_meta_paid_message_account_error_can_only_be_manually_queued(self):
+        message = self.make_message(status=WhatsAppMessage.Status.FAILED, error_code='META_10', retry_count=0)
+        response = self.client.post(
+            reverse('admin_whatsapp_retry', args=(message.pk,)), {'confirm_retry': 'yes'},
+        )
+        self.assertRedirects(response, reverse('admin_whatsapp_detail', args=(message.pk,)))
+        message.refresh_from_db()
+        self.assertLessEqual(message.next_retry_at, timezone.now())
+        attempt = message.attempts.get()
+        self.assertEqual(attempt.trigger, WhatsAppMessageAttempt.Trigger.ADMIN_RETRY)
+        self.assertEqual(attempt.initiated_by, self.admin)
+
     def test_delivered_and_read_messages_cannot_be_retried(self):
         for status in (WhatsAppMessage.Status.DELIVERED, WhatsAppMessage.Status.READ):
             message = self.make_message(status=status, error_code='HTTP_503')

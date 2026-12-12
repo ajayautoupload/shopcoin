@@ -43,3 +43,4 @@ htmlcov/
 *.bak
 *.swp
 staticfiles/
+/backups/

@@ -461,13 +461,25 @@ def send_template_message(
         response_data = response.json()
     except (ValueError, AttributeError):
         response_data = None
-    safe_response = _safe_response(response_data, (access_token, getattr(settings, 'META_APP_SECRET', '')))
+    app_secret = getattr(settings, 'META_APP_SECRET', '')
+    safe_response = _safe_response(response_data, (access_token, app_secret))
+    if response_data is None and response.status_code >= 400:
+        # Some proxy/API failures return non-JSON bodies. Preserve a bounded,
+        # redacted diagnostic instead of leaving provider_response at its
+        # default empty object, which hides the response that caused the error.
+        raw_body = getattr(response, 'text', '') or ''
+        safe_response = {
+            'raw_body': _safe_meta_log_value(
+                raw_body, secrets=(access_token, app_secret),
+                recipient_phone=phone, parameters=body_parameters,
+                redact_message=True,
+            )[:4000],
+        }
     error = response_data.get('error') if isinstance(response_data, dict) else None
     if response.status_code >= 400 or error:
         if not isinstance(error, dict):
             error = {}
         meta_code = error.get('code')
-        app_secret = getattr(settings, 'META_APP_SECRET', '')
         log_secrets = (access_token, app_secret)
         meta_message = _safe_meta_log_value(
             error.get('message'), secrets=log_secrets, recipient_phone=phone,

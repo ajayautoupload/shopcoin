@@ -180,6 +180,10 @@ def _can_retry(message):
     max_retries = max(0, int(getattr(settings, 'WHATSAPP_MAX_RETRIES', 5)))
     code = (message.error_code or '').upper()
     retryable = code in SAFE_RETRY_CODES or code.startswith('HTTP_5') or code in {
+        # Code 10 (Paid Message Account access) is permanent for automatic
+        # retries, but an administrator may queue one manual retry after the
+        # Meta asset permissions have been corrected.
+        'META_10',
         'META_2', 'META_4', 'META_80007', 'META_130429', 'META_131000',
         'META_131016', 'META_131056', 'META_131057', 'META_133004',
     }

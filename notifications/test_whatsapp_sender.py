@@ -93,6 +93,29 @@ class WhatsAppSenderTests(TestCase):
         self.assertEqual(message.provider_response['access_token'], '[REDACTED]')
 
     @patch('notifications.whatsapp.requests.post')
+    def test_non_json_meta_error_body_is_retained_redacted(self, post):
+        response = self.api_response(400)
+        response.json.side_effect = ValueError('response was not JSON')
+        response.text = (
+            'Bad request for +919876543210: Ajay SC-1001 '
+            'test-access-token test-meta-secret'
+        )
+        post.return_value = response
+
+        with self.assertRaises(WhatsAppSendError) as raised:
+            send_template_message(**self.kwargs)
+
+        provider_response = raised.exception.record.provider_response
+        self.assertEqual(raised.exception.code, 'HTTP_400')
+        self.assertIn('[REDACTED_PHONE]', provider_response['raw_body'])
+        self.assertIn('[REDACTED]', provider_response['raw_body'])
+        for sensitive in (
+            'test-access-token', 'test-meta-secret', '+919876543210',
+            'Ajay', 'SC-1001',
+        ):
+            self.assertNotIn(sensitive, str(provider_response))
+
+    @patch('notifications.whatsapp.requests.post')
     def test_meta_error_diagnostics_are_logged_without_phone_or_template_parameters(self, post):
         post.return_value = self.api_response(400, {
             'error': {
