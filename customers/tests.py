@@ -2,10 +2,11 @@ from io import BytesIO
 from datetime import date, timedelta
 from decimal import Decimal
 from tempfile import gettempdir
+from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase, override_settings
+from django.test import TestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.utils import timezone
 from django.urls import reverse
 from accounts.models import CustomerProfile, UserProfile
@@ -231,6 +232,159 @@ class CustomerShopExperienceTests(TestCase):
         self.profile.refresh_from_db()
         self.assertTrue(self.profile.image.name.endswith('.png'))
         self.assertContains(self.client.get(reverse('customers:profile')), 'ABC Fashion')
+
+
+class ProductOrderFlowTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user('order-buyer', password='StrongPass!482', first_name='Buyer')
+        UserProfile.objects.create(user=self.user, role=UserProfile.Role.CUSTOMER)
+        self.profile = CustomerProfile.objects.create(user=self.user, phone='9876543211')
+        self.owner = User.objects.create_user('order-owner', password='StrongPass!482')
+        UserProfile.objects.create(user=self.owner, role=UserProfile.Role.SHOPKEEPER)
+        from accounts.models import ShopkeeperProfile
+        ShopkeeperProfile.objects.create(user=self.owner, phone='9111111112')
+        self.shop = Shop.objects.create(owner=self.owner, name='Order Shop', slug='order-shop', phone='9876543210', address='10 Main Road', city='Pune', state='Maharashtra', pincode='411001', status=Shop.Status.APPROVED)
+        self.product = Product.objects.create(shop=self.shop, name='Order Shirt', slug='order-shirt', price='250.00', stock=5)
+        self.profile.connected_shop = self.shop
+        self.profile.save(update_fields=('connected_shop',))
+        self.client.force_login(self.user)
+
+    def test_order_deducts_stock_and_notifies_only_product_shopkeeper(self):
+        from shops.models import ProductOrder
+        with patch('notifications.push.send_web_push') as push:
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post(reverse('customers:product_detail', args=[self.product.slug]), {'quantity': '2'})
+        self.assertEqual(response.status_code, 302)
+        self.product.refresh_from_db()
+        order = ProductOrder.objects.get()
+        self.assertEqual((order.shop, order.customer, order.product, order.quantity, order.unit_price), (self.shop, self.profile, self.product, 2, Decimal('250.00')))
+        self.assertEqual(self.product.stock, 3)
+        notification = InAppNotification.objects.get()
+        self.assertEqual(notification.user, self.owner)
+        push.assert_called_once()
+        self.assertEqual(push.call_args.kwargs['user_id'], self.owner.pk)
+
+    def test_insufficient_stock_rejects_order_without_changing_stock(self):
+        self.client.post(reverse('customers:product_detail', args=[self.product.slug]), {'quantity': '6'})
+        self.product.refresh_from_db()
+        from shops.models import ProductOrder
+        self.assertEqual(self.product.stock, 5)
+        self.assertFalse(ProductOrder.objects.exists())
+        self.assertFalse(InAppNotification.objects.exists())
+
+    def test_gallery_upload_supports_ten_images(self):
+        from io import BytesIO
+        from PIL import Image
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from shops.models import ProductImage
+        files = []
+        for index in range(10):
+            stream = BytesIO()
+            Image.new('RGB', (3, 3), color='green').save(stream, format='PNG')
+            files.append(SimpleUploadedFile(f'{index}.png', stream.getvalue(), content_type='image/png'))
+        self.client.logout()
+        self.client.force_login(self.owner)
+        payload = {'name':'Gallery Item','price':'100.00','stock':'4','gallery_images':files}
+        with override_settings(MEDIA_ROOT=gettempdir()):
+            response = self.client.post(reverse('shops:product_create'), payload)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(ProductImage.objects.filter(product__name='Gallery Item').count(), 10)
+
+    def test_color_variant_link_and_order_use_related_product(self):
+        from shops.models import ProductOrder, ProductVariant
+        blue = Product.objects.create(shop=self.shop, name='Blue Shirt', slug='blue-shirt', price='300.00', stock=2)
+        variant = ProductVariant.objects.create(product=self.product, color_name='Blue', variant_product=blue)
+        self.client.force_login(self.user)
+        page = self.client.get(reverse('customers:product_detail', args=[blue.slug]))
+        self.assertContains(page, f'variant_id={variant.pk}')
+        response = self.client.post(reverse('customers:product_detail', args=[blue.slug]), {'quantity': '1', 'variant_id': variant.pk})
+        self.assertEqual(response.status_code, 302)
+        order = ProductOrder.objects.get()
+        blue.refresh_from_db()
+        self.assertEqual((order.product, order.variant, blue.stock), (blue, variant, 1))
+
+    def test_shopkeeper_orders_are_isolated_and_gallery_can_reorder_and_delete(self):
+        from shops.models import ProductImage, ProductOrder
+        other_owner = User.objects.create_user('order-other-owner', password='StrongPass!482')
+        UserProfile.objects.create(user=other_owner, role=UserProfile.Role.SHOPKEEPER)
+        from accounts.models import ShopkeeperProfile
+        ShopkeeperProfile.objects.create(user=other_owner, phone='9111111113')
+        other_shop = Shop.objects.create(owner=other_owner, name='Other Orders', slug='other-orders', phone='9876543213', address='10 Main Road', city='Pune', state='Maharashtra', pincode='411001', status=Shop.Status.APPROVED)
+        other_product = Product.objects.create(shop=other_shop, name='Private Item', slug='private-item', price='50.00', stock=1)
+        ProductOrder.objects.create(shop=other_shop, customer=self.profile, product=other_product, quantity=1, unit_price=other_product.price)
+        ProductOrder.objects.create(shop=self.shop, customer=self.profile, product=self.product, quantity=1, unit_price=self.product.price)
+        self.client.force_login(self.owner)
+        listing = self.client.get(reverse('shops:product_orders'))
+        self.assertContains(listing, 'Order Shirt')
+        self.assertNotContains(listing, 'Private Item')
+        first = ProductImage.objects.create(product=self.product, image='products/gallery/a.png', position=0)
+        second = ProductImage.objects.create(product=self.product, image='products/gallery/b.png', position=1)
+        self.client.post(reverse('shops:product_image_manage', args=[self.product.pk]), {'action':'reorder', 'image_ids':[second.pk, first.pk]})
+        first.refresh_from_db(); second.refresh_from_db()
+        self.assertEqual((second.position, first.position), (0, 1))
+        self.client.post(reverse('shops:product_image_manage', args=[self.product.pk]), {'action':'delete', 'image_id':first.pk})
+        self.assertFalse(ProductImage.objects.filter(pk=first.pk).exists())
+
+
+@skipUnlessDBFeature('has_select_for_update')
+class ConcurrentProductOrderTests(TransactionTestCase):
+    reset_sequences = True
+
+    def setUp(self):
+        self.owner = User.objects.create_user('concurrent-order-owner', password='StrongPass!482')
+        UserProfile.objects.create(user=self.owner, role=UserProfile.Role.SHOPKEEPER)
+        from accounts.models import ShopkeeperProfile
+        ShopkeeperProfile.objects.create(user=self.owner, phone='9111111188')
+        self.shop = Shop.objects.create(owner=self.owner, name='Concurrent Shop', slug='concurrent-shop', phone='9876543218', address='10 Main Road', city='Pune', state='Maharashtra', pincode='411001', status=Shop.Status.APPROVED)
+        self.product = Product.objects.create(shop=self.shop, name='Last Item', slug='last-item', price='100.00', stock=1)
+        self.clients = []
+        for index in range(2):
+            user = User.objects.create_user(f'concurrent-buyer-{index}', password='StrongPass!482')
+            UserProfile.objects.create(user=user, role=UserProfile.Role.CUSTOMER)
+            profile = CustomerProfile.objects.create(user=user, phone=f'98765432{index:02d}', connected_shop=self.shop)
+            from django.test import Client
+            client = Client()
+            client.force_login(user)
+            self.clients.append((client, profile))
+
+    def test_two_customers_compete_for_last_unit_without_oversell(self):
+        import threading
+        from django.db import close_old_connections
+        from notifications.models import InAppNotification
+        from shops.models import ProductOrder
+        barrier = threading.Barrier(2)
+        results = []
+        errors = []
+
+        def purchase(client):
+            close_old_connections()
+            try:
+                barrier.wait(timeout=10)
+                response = client.post(reverse('customers:product_detail', args=[self.product.slug]), {'quantity': '1'})
+                results.append(response.status_code)
+            except Exception as error:
+                errors.append(type(error).__name__)
+            finally:
+                close_old_connections()
+
+        with patch('notifications.push.send_web_push') as push:
+            threads = [threading.Thread(target=purchase, args=(client,)) for client, _ in self.clients]
+            for thread in threads: thread.start()
+            for thread in threads: thread.join(timeout=30)
+
+        self.assertFalse(any(thread.is_alive() for thread in threads), 'Order request threads did not finish.')
+        self.assertEqual(errors, [])
+        self.assertEqual(sorted(results), [200, 302])
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.stock, 0)
+        self.assertGreaterEqual(self.product.stock, 0)
+        orders = ProductOrder.objects.filter(product=self.product)
+        self.assertEqual(orders.count(), 1)
+        notifications = InAppNotification.objects.filter(event_key__startswith='product-order:')
+        self.assertEqual(notifications.count(), 1)
+        self.assertEqual(notifications.get().user, self.owner)
+        self.assertEqual(push.call_count, 1)
+        self.assertEqual(push.call_args.kwargs['user_id'], self.owner.pk)
 
 
 class CustomerDeletionAndWalletTests(TestCase):

@@ -1,13 +1,18 @@
 from django.urls import path
 from . import views
+from notifications import meta_views
 
 app_name = 'shops'
 urlpatterns = [
     path('shopkeeper/', views.dashboard, name='dashboard'),
     path('shopkeeper/analytics/', views.business_analytics, name='analytics'),
     path('shopkeeper/products/', views.my_products, name='products'),
+    path('shopkeeper/orders/', views.product_orders, name='product_orders'),
     path('shopkeeper/products/add/', views.product_create, name='product_create'),
     path('shopkeeper/products/<int:pk>/edit/', views.product_edit, name='product_edit'),
+    path('shopkeeper/products/<int:pk>/variants/', views.product_variant_manage, name='product_variants'),
+    path('shopkeeper/products/<int:pk>/variants/<int:variant_id>/', views.product_variant_manage, name='product_variant_edit'),
+    path('shopkeeper/products/<int:pk>/images/', views.product_image_manage, name='product_image_manage'),
     path('shopkeeper/products/<int:pk>/delete/', views.product_delete, name='product_delete'),
     path('shopkeeper/ads/', views.my_ads, name='ads'),
     path('shopkeeper/ads/add/', views.ad_create, name='ad_create'),
@@ -22,6 +27,13 @@ urlpatterns = [
     path('shopkeeper/customers/add/', views.customer_create, name='customer_create'),
     path('shopkeeper/coins/', views.placeholder, {'title': 'Coins'}, name='coins'),
     path('shopkeeper/profile/', views.profile, name='profile'),
+    path('shopkeeper/integrations/<int:shop_id>/', meta_views.meta_integrations, name='meta_integrations'),
+    path('shopkeeper/integrations/<int:shop_id>/instagram/connect/', meta_views.instagram_connect_start, name='instagram_connect_start'),
+    path('shopkeeper/integrations/instagram/callback/', meta_views.instagram_callback, name='instagram_callback'),
+    path('shopkeeper/integrations/<int:shop_id>/whatsapp/start/', meta_views.whatsapp_signup_start, name='whatsapp_signup_start'),
+    path('shopkeeper/integrations/whatsapp/complete/', meta_views.whatsapp_signup_complete, name='whatsapp_signup_complete'),
+    path('shopkeeper/integrations/<int:shop_id>/disconnect/<str:platform>/', meta_views.meta_disconnect, name='meta_disconnect'),
+    path('shopkeeper/integrations/<int:shop_id>/health/<str:platform>/', meta_views.meta_health_check, name='meta_health_check'),
     path('shopkeeper/profile/password/', views.password_change, name='password_change'),
     path('shopkeeper/notifications/', views.placeholder, {'title': 'Notifications'}, name='notifications'),
     path('shopkeeper/bills/', views.bills, name='bills'),

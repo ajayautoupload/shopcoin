@@ -1,0 +1,41 @@
+{% extends 'base.html' %}
+{% load static %}
+{% block title %}Business integrations · {{ shop.name }}{% endblock %}
+{% block content %}
+<div class="container app-shell py-4" data-meta-integrations
+     data-whatsapp-start-url="{{ whatsapp_start_url }}"
+     data-whatsapp-complete-url="{{ whatsapp_complete_url }}">
+  <p><a href="{% url 'shops:dashboard' %}">← {% if user.profile.preferred_language == 'hi' %}डैशबोर्ड{% else %}Dashboard{% endif %}</a></p>
+  <h1 class="h3">{% if user.profile.preferred_language == 'hi' %}{{ shop.name }} · बिज़नेस इंटीग्रेशन{% else %}{{ shop.name }} · Business integrations{% endif %}</h1>
+  <p class="text-muted">{% if user.profile.preferred_language == 'hi' %}आपके Meta खातों के टोकन एन्क्रिप्ट करके रखे जाते हैं और केवल इसी दुकान के लिए उपयोग होते हैं।{% else %}Meta account tokens are encrypted at rest and used only for this shop.{% endif %}</p>
+
+  <div class="row g-3">
+    <section class="col-12 col-lg-6"><div class="panel-card p-4 h-100">
+      <h2 class="h5"><i class="fa-brands fa-instagram" aria-hidden="true"></i> Instagram</h2>
+      {% with state=integration.instagram_status|default:'DISCONNECTED' %}
+        <p><strong>{% if state == 'CONNECTED' %}{% if user.profile.preferred_language == 'hi' %}कनेक्टेड{% else %}Connected{% endif %}{% elif state == 'REAUTH_REQUIRED' %}{% if user.profile.preferred_language == 'hi' %}फिर से कनेक्ट करें{% else %}Reconnect required{% endif %}{% else %}{% if user.profile.preferred_language == 'hi' %}कनेक्ट नहीं है{% else %}Not connected{% endif %}{% endif %}</strong></p>
+      {% endwith %}
+      {% if integration.instagram_username %}<p>@{{ integration.instagram_username }}</p>{% endif %}
+      {% if integration.instagram_health_message %}<p class="small text-muted">{{ integration.instagram_health_message }}{% if integration.instagram_health_checked_at %} · {{ integration.instagram_health_checked_at|date:'Y-m-d H:i' }}{% endif %}</p>{% endif %}
+      {% if not instagram_configured %}<p class="alert alert-warning">{% if user.profile.preferred_language == 'hi' %}Meta App ID, App Secret और Instagram Redirect URI कॉन्फ़िगर नहीं हैं। अभी कनेक्शन उपलब्ध नहीं है।{% else %}Meta App ID, App Secret, or Instagram redirect URI is not configured. Connection is unavailable.{% endif %}</p>{% endif %}
+      {% if instagram_configured %}<form method="post" action="{% url 'shops:instagram_connect_start' shop.pk %}">{% csrf_token %}<button class="btn btn-brand" type="submit">{% if integration.instagram_status == 'CONNECTED' or integration.instagram_status == 'REAUTH_REQUIRED' %}{% if user.profile.preferred_language == 'hi' %}फिर से कनेक्ट करें{% else %}Reconnect Instagram{% endif %}{% else %}{% if user.profile.preferred_language == 'hi' %}Instagram कनेक्ट करें{% else %}Connect Instagram{% endif %}{% endif %}</button></form>{% endif %}
+      {% if integration.instagram_status == 'CONNECTED' %}<div class="d-flex gap-2 mt-3"><form method="post" action="{% url 'shops:meta_health_check' shop.pk 'instagram' %}">{% csrf_token %}<button class="btn btn-outline-brand" type="submit">{% if user.profile.preferred_language == 'hi' %}कनेक्शन जाँचें{% else %}Check connection{% endif %}</button></form><form method="post" action="{% url 'shops:meta_disconnect' shop.pk 'instagram' %}">{% csrf_token %}<button class="btn btn-outline-danger" type="submit">{% if user.profile.preferred_language == 'hi' %}डिस्कनेक्ट{% else %}Disconnect{% endif %}</button></form></div>{% endif %}
+      <p class="small mt-3 mb-0">{% if user.profile.preferred_language == 'hi' %}केवल Instagram Professional (Business या Creator) खाते और Meta द्वारा स्वीकृत scopes समर्थित हैं।{% else %}Only Instagram Professional (Business or Creator) accounts and Meta-approved scopes are supported.{% endif %}</p>
+    </div></section>
+
+    <section class="col-12 col-lg-6"><div class="panel-card p-4 h-100">
+      <h2 class="h5"><i class="fa-brands fa-whatsapp" aria-hidden="true"></i> WhatsApp Business</h2>
+      {% with state=integration.whatsapp_status|default:'DISCONNECTED' %}
+        <p><strong>{% if state == 'CONNECTED' %}{% if user.profile.preferred_language == 'hi' %}कनेक्टेड{% else %}Connected{% endif %}{% elif state == 'REAUTH_REQUIRED' %}{% if user.profile.preferred_language == 'hi' %}फिर से कनेक्ट करें{% else %}Reconnect required{% endif %}{% else %}{% if user.profile.preferred_language == 'hi' %}कनेक्ट नहीं है{% else %}Not connected{% endif %}{% endif %}</strong></p>
+      {% endwith %}
+      {% if integration.whatsapp_business_name %}<p>{{ integration.whatsapp_business_name }}{% if integration.whatsapp_display_phone %} · {{ integration.whatsapp_display_phone }}{% endif %}</p>{% endif %}
+      {% if integration.whatsapp_health_message %}<p class="small text-muted">{{ integration.whatsapp_health_message }}{% if integration.whatsapp_health_checked_at %} · {{ integration.whatsapp_health_checked_at|date:'Y-m-d H:i' }}{% endif %}</p>{% endif %}
+      {% if not whatsapp_configured %}<p class="alert alert-warning">{% if user.profile.preferred_language == 'hi' %}Meta App ID, App Secret और WhatsApp Embedded Signup Configuration ID उपलब्ध नहीं हैं। कनेक्शन नहीं किया जा सकता।{% else %}Meta App ID, App Secret, and WhatsApp Embedded Signup Configuration ID are required. No connection can be made yet.{% endif %}</p>{% else %}<button class="btn btn-brand" type="button" data-whatsapp-connect>{% if integration.whatsapp_status == 'CONNECTED' or integration.whatsapp_status == 'REAUTH_REQUIRED' %}{% if user.profile.preferred_language == 'hi' %}फिर से कनेक्ट करें{% else %}Reconnect WhatsApp{% endif %}{% else %}{% if user.profile.preferred_language == 'hi' %}WhatsApp Business कनेक्ट करें{% else %}Connect WhatsApp Business{% endif %}{% endif %}</button>{% endif %}
+      {% if integration.whatsapp_status == 'CONNECTED' %}<div class="d-flex gap-2 mt-3"><form method="post" action="{% url 'shops:meta_health_check' shop.pk 'whatsapp' %}">{% csrf_token %}<button class="btn btn-outline-brand" type="submit">{% if user.profile.preferred_language == 'hi' %}कनेक्शन जाँचें{% else %}Check connection{% endif %}</button></form><form method="post" action="{% url 'shops:meta_disconnect' shop.pk 'whatsapp' %}">{% csrf_token %}<button class="btn btn-outline-danger" type="submit">{% if user.profile.preferred_language == 'hi' %}डिस्कनेक्ट{% else %}Disconnect{% endif %}</button></form></div>{% endif %}
+      <div class="small mt-3" role="status" aria-live="polite" data-meta-connection-status></div>
+      <p class="small mt-3 mb-0">{% if user.profile.preferred_language == 'hi' %}सफल कनेक्शन के बाद इस दुकान के WhatsApp बिल संदेश इसी खाते से भेजे जाएंगे।{% else %}After connection, WhatsApp bill messages for this shop will use this shop’s connected account.{% endif %}</p>
+    </div></section>
+  </div>
+</div>
+{% endblock %}
+{% block extra_js %}<script src="{% static 'js/meta-integrations.js' %}" defer></script>{% endblock %}

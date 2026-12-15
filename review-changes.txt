@@ -1,0 +1,384 @@
+diff --git a/.gitignore b/.gitignore
+index 55f23d4..213824a 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -43,3 +43,4 @@ htmlcov/
+ *.bak
+ *.swp
+ staticfiles/
++/backups/
+diff --git a/README.md b/README.md
+index 36a719b..61ae85b 100644
+--- a/README.md
++++ b/README.md
+@@ -11,36 +11,21 @@ venv\Scripts\python.exe manage.py migrate
+ venv\Scripts\python.exe manage.py runserver
+ ```
+
+-Install dependencies in that environment with `venv\Scripts\python.exe -m pip install -r requirements.txt` when setting up a new machine.
++Install dependencies in that environment with `venv\Scripts\python.exe -m pip install -r requirements.txt -c requirements-lock.txt` when setting up a new machine. The lock file reflects the audited Python 3.13 package set; validate the install from a clean machine before a release.
+
+-Optional environment settings are `DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`, `DJANGO_DB_PATH`, `DATABASE_URL`, `DB_CONN_MAX_AGE`, and `DJANGO_MEDIA_ROOT`. Copy `.env.example` to `.env` for local configuration. If `DATABASE_URL` is set to a PostgreSQL URL, Django connects to PostgreSQL; otherwise local development keeps using SQLite. Do not commit `.env` or expose its database credentials. When `DEBUG=true`, Django serves local uploaded media from `MEDIA_URL` (`/media/` by default).
++Local settings include `DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`, `DJANGO_DB_PATH`, `DATABASE_URL`, `DB_CONN_MAX_AGE`, and `DJANGO_MEDIA_ROOT`. Copy `.env.example` to `.env` for local configuration. If `DATABASE_URL` is set to a PostgreSQL URL, Django connects to PostgreSQL; otherwise local development keeps using SQLite. Do not commit `.env` or expose its database credentials. When `DEBUG=true`, Django serves local uploaded media from `MEDIA_URL` (`/media/` by default). Production additionally requires `DJANGO_ENV=production`, explicit `DJANGO_DEBUG=false`, `DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS`, `DJANGO_CSRF_TRUSTED_ORIGINS`, PostgreSQL in `DATABASE_URL`, and a TLS `REDIS_URL`.
+
+-## Deploy on Render
++## Production deployment
+
+-The app uses SQLite by default, or PostgreSQL when `DATABASE_URL` is configured. For Neon, set `DATABASE_URL` in the Render service to the pooled connection string from the correct Neon project/branch. Keep the direct/unpooled URL in `DATABASE_URL_UNPOOLED` only if an administrative script needs it; Django uses the pooled URL for normal app traffic. The database URL is a password-bearing secret: set it in Render's private environment settings, not in source control. The PostgreSQL driver is installed from `requirements.txt`, and production PostgreSQL connections require SSL. Without `DATABASE_URL`, Render continues to use SQLite; a persistent disk is needed for that fallback, and Render Free does not provide one.
++Production mode now requires explicit `DJANGO_DEBUG=false`, a strong `DJANGO_SECRET_KEY`, PostgreSQL, TLS Redis, explicit `DJANGO_ALLOWED_HOSTS`, and HTTPS `DJANGO_CSRF_TRUSTED_ORIGINS`. SQLite remains available only in local development. Do not copy the local `.env` to a server.
+
+-- `DJANGO_SECRET_KEY`: generate a private, strong value in Render.
+-- `DJANGO_DEBUG`: `false`.
+-- `DATABASE_URL`: pooled Neon PostgreSQL connection URL (recommended for the live service).
+-- `DATABASE_URL_UNPOOLED`: optional direct Neon URL for one-off administration; not read by Django's default database setting.
+-- `DJANGO_DB_PATH`: `/var/data/db.sqlite3` only if you intentionally keep the SQLite fallback.
+-- `DJANGO_ALLOWED_HOSTS`: optional when using the Render-provided hostname; set your hostnames if using a custom domain.
+-- `DJANGO_CSRF_TRUSTED_ORIGINS`: optional comma-separated HTTPS origins for custom domains.
++The checked-in `start.sh` is a Render/Bash helper that runs migrations and starts Daphne. It is not a Windows service setup and should not be used as a Windows Server startup command. The earlier documentation describing Gunicorn/WSGI and SQLite production fallback was incorrect. For the Windows Server deployment target, see [the Windows VPS runbook](docs/windows-vps-production.md). That runbook describes preparation only; it does not mean the VPS has been configured.
+
+-Uploaded images are user media, not static files. WhiteNoise serves static assets; it does not store uploads. Local development uses `MEDIA_ROOT` and `/media/`. Render Free storage is ephemeral, so without R2 the app logs a clear warning and uses temporary local media; uploaded images may disappear after a restart or redeploy. This fallback is not permanent storage.
++Uploaded images are user media, not static files. WhiteNoise serves static assets; it does not persist uploads. Configure complete Cloudflare R2 storage or set a persistent `DJANGO_MEDIA_ROOT` with backups. Without object storage, production uses a local filesystem fallback and emits a warning; that fallback is temporary if its disk is ephemeral. Before switching an environment with existing files, copy/backup them and use `python manage.py sync_media_to_object_storage`; the command keeps local copies.
+
+-Cloudflare R2 is the configured provider target. Create an R2 bucket, an S3 API token with object read/write access, and attach a public custom domain to the bucket. On Render, add these variables privately (never put secret values in source control):
++Run `python manage.py check_runtime_services` to probe database and Redis without printing connection URLs. `/healthz/` is liveness and `/readyz/` is readiness. Use the management command and HTTP probe only after the production environment has been configured.
+
+-- `AWS_STORAGE_BUCKET_NAME`: R2 bucket name.
+-- `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`: R2 S3 token credentials.
+-- `AWS_S3_ENDPOINT_URL`: `https://<account-id>.r2.cloudflarestorage.com`.
+-- `AWS_S3_CUSTOM_DOMAIN`: custom-domain hostname only, without `https://`.
+-- `AWS_S3_REGION_NAME`: defaults to `auto`.
+-- `AWS_QUERYSTRING_AUTH`: defaults to `false` so image URLs do not expire.
+-
+-When the complete R2 configuration is present, production uses R2. When it is absent or incomplete, Django starts with filesystem media and logs that uploads are temporary, along with missing setting names for partial configuration. Local development continues using SQLite (unless `DATABASE_URL` is set) and local filesystem media when `DJANGO_DEBUG=true` and no R2 values are supplied. Database settings and existing media paths are unchanged. Before switching an environment with local files, configure the target storage and run `python manage.py sync_media_to_object_storage`; the command skips existing objects, copies matching paths, and keeps local copies. Files already lost from an ephemeral Render instance cannot be recovered by this command and must be restored from a local/backup copy.
+-
+-Use `bash build.sh` as the build command and `bash start.sh` as the start command. The build script installs requirements and collects static files. It skips migrations on Render because the persistent disk is unavailable during the build; the start script applies migrations after the service disk is mounted, then starts `config.wsgi:application` with Gunicorn. Run a single web-service instance because a disk-backed SQLite database cannot be shared across multiple instances. The local default remains `db.sqlite3` in the project directory.
++`python manage.py backup_shopcoin --output-dir <protected-backup-directory>` creates a new database backup and a media archive when `MEDIA_ROOT` exists. Keep backups off-host, access controlled, and test restores only into a new isolated staging database/directory. See the Windows VPS runbook for the non-destructive procedure.
+
+ ## Main routes
+
+diff --git a/config/settings.py b/config/settings.py
+index 3d1c8e2..6507121 100644
+--- a/config/settings.py
++++ b/config/settings.py
+@@ -16,6 +16,7 @@ import os
+ import logging
+ from urllib.parse import parse_qs, unquote, urlparse
+ from core.media_storage import resolve_media_storage
++from config.production import parse_bool, parse_csv, validate_production_environment
+
+ # Build paths inside the project like this: BASE_DIR / 'subdir'.
+ BASE_DIR = Path(__file__).resolve().parent.parent
+@@ -42,21 +43,33 @@ if local_env_file.is_file():
+
+ # Local development remains usable without environment configuration.
+ # Production must provide a private key and must never inherit the local development key.
+-DEBUG = os.environ.get('DJANGO_DEBUG', 'true').strip().lower() == 'true'
++DJANGO_ENV = os.environ.get('DJANGO_ENV', '').strip().lower()
++RENDER_DEPLOYMENT = os.environ.get('RENDER', '').strip().lower() == 'true' or bool(
++    os.environ.get('RENDER_EXTERNAL_HOSTNAME', '').strip()
++)
++PRODUCTION_MARKER = DJANGO_ENV == 'production' or RENDER_DEPLOYMENT
++DEBUG = parse_bool('DJANGO_DEBUG', os.environ.get('DJANGO_DEBUG'), default=True)
++if PRODUCTION_MARKER and 'DJANGO_DEBUG' not in os.environ:
++    raise RuntimeError('DJANGO_DEBUG must be explicitly set to false in production.')
++if PRODUCTION_MARKER and DEBUG:
++    raise RuntimeError('DJANGO_DEBUG must be false in production.')
++IS_PRODUCTION = not DEBUG or PRODUCTION_MARKER
+ SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY')
+ if not SECRET_KEY:
+-    if not DEBUG:
++    if IS_PRODUCTION:
+         raise RuntimeError('DJANGO_SECRET_KEY must be set when DJANGO_DEBUG is false.')
+     SECRET_KEY = 'django-insecure-local-shop-coin-key-change-before-production'
+
++if IS_PRODUCTION:
++    validate_production_environment(
++        os.environ, debug=DEBUG, production_marker=PRODUCTION_MARKER
++    )
++
+
+ # Allowed hosts
+ ALLOWED_HOSTS = [
+     host.strip()
+-    for host in os.environ.get(
+-        'DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1'
+-    ).split(',')
+-    if host.strip()
++    for host in parse_csv(os.environ.get('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1'))
+ ]
+
+ # Render hostname
+@@ -73,10 +86,7 @@ for host in ['shopcoin.in', 'www.shopcoin.in']:
+ # CSRF trusted origins
+ CSRF_TRUSTED_ORIGINS = [
+     origin.strip()
+-    for origin in os.environ.get(
+-        'DJANGO_CSRF_TRUSTED_ORIGINS', ''
+-    ).split(',')
+-    if origin.strip()
++    for origin in parse_csv(os.environ.get('DJANGO_CSRF_TRUSTED_ORIGINS', ''))
+ ]
+
+ # Render URL
+@@ -124,7 +134,6 @@ WEBPUSH_VAPID_PRIVATE_KEY = os.environ.get('WEBPUSH_VAPID_PRIVATE_KEY', '').stri
+ WEBPUSH_VAPID_SUBJECT = os.environ.get('WEBPUSH_VAPID_SUBJECT', '').strip()
+ WEBPUSH_ENABLED = bool(WEBPUSH_VAPID_PUBLIC_KEY and WEBPUSH_VAPID_PRIVATE_KEY and WEBPUSH_VAPID_SUBJECT)
+ ASGI_APPLICATION = 'config.asgi.application'
+-IS_PRODUCTION = not DEBUG or bool(render_hostname) or os.environ.get('RENDER', '').strip().lower() == 'true'
+ if IS_PRODUCTION and not REDIS_URL:
+     raise RuntimeError('REDIS_URL must be configured in production for messaging WebSockets.')
+ if REDIS_URL:
+@@ -151,7 +160,7 @@ AWS_QUERYSTRING_AUTH = MEDIA_STORAGE['querystring_auth']
+ if MEDIA_STORAGE_TEMPORARY_FALLBACK:
+     logging.getLogger('django').warning(
+         'Permanent media storage is not configured. Using TEMPORARY local filesystem media; '
+-        'uploads can disappear when the Render instance restarts or redeploys.'
++        'uploads can disappear when the production instance restarts or is replaced.'
+     )
+
+ if MEDIA_STORAGE_PARTIALLY_CONFIGURED:
+@@ -224,7 +233,10 @@ if database_url:
+         for key, values in parse_qs(parsed_database_url.query).items()
+     }
+
+-    if not DEBUG:
++    if IS_PRODUCTION:
++        requested_sslmode = database_options.get('sslmode', '').lower()
++        if requested_sslmode and requested_sslmode not in ('require', 'verify-ca', 'verify-full'):
++            raise RuntimeError('Production PostgreSQL connections must require TLS.')
+         database_options.setdefault('sslmode', 'require')
+
+     DATABASES = {
+@@ -243,7 +255,6 @@ if database_url:
+             ),
+         }
+     }
+-
+ else:
+     # Preserve the existing local SQLite setup until a DATABASE_URL is set.
+     DATABASES = {
+@@ -253,6 +264,9 @@ else:
+         }
+     }
+
++if IS_PRODUCTION and DATABASES['default']['ENGINE'] != 'django.db.backends.postgresql':
++    raise RuntimeError('Production requires PostgreSQL; SQLite is supported only for local development.')
++
+
+ # Password validation
+ # https://docs.djangoproject.com/en/6.1/ref/settings/#auth-password-validators
+@@ -335,13 +349,27 @@ STORAGES = {
+ }
+
+
+-if not DEBUG:
+-    # Render terminates HTTPS before forwarding requests to the WSGI server.
++if IS_PRODUCTION:
++    # Caddy/Render terminates HTTPS and must set X-Forwarded-Proto accurately.
+     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+     SECURE_SSL_REDIRECT = True
+     SESSION_COOKIE_SECURE = True
+     CSRF_COOKIE_SECURE = True
+     SECURE_HSTS_SECONDS = int(os.environ.get('DJANGO_SECURE_HSTS_SECONDS', '3600'))
++    if SECURE_HSTS_SECONDS < 0:
++        raise RuntimeError('DJANGO_SECURE_HSTS_SECONDS must be zero or greater.')
++    SECURE_HSTS_INCLUDE_SUBDOMAINS = parse_bool(
++        'DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS',
++        os.environ.get('DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS'), default=False,
++    )
++    SECURE_HSTS_PRELOAD = parse_bool(
++        'DJANGO_SECURE_HSTS_PRELOAD',
++        os.environ.get('DJANGO_SECURE_HSTS_PRELOAD'), default=False,
++    )
++    if SECURE_HSTS_PRELOAD and (not SECURE_HSTS_INCLUDE_SUBDOMAINS or SECURE_HSTS_SECONDS < 31536000):
++        raise RuntimeError('HSTS preload requires includeSubDomains and at least one year of HSTS.')
++    SECURE_CONTENT_TYPE_NOSNIFF = True
++    SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
+
+
+ LOGIN_URL = 'accounts:login'
+diff --git a/config/urls.py b/config/urls.py
+index dd2ef38..1806d81 100644
+--- a/config/urls.py
++++ b/config/urls.py
+@@ -24,8 +24,11 @@ from django.urls import include, path, re_path
+ from core.admin_dashboard import admin_dashboard
+ from core.admin_whatsapp import whatsapp_manual_retry, whatsapp_message_detail, whatsapp_message_list
+ from core.views import serve_local_media
++from core.health import live, ready
+
+ urlpatterns = [
++    path('healthz/', live, name='health_live'),
++    path('readyz/', ready, name='health_ready'),
+     path('admin/', admin_dashboard, name='admin_dashboard'),
+     path('admin/whatsapp/', whatsapp_message_list, name='admin_whatsapp_messages'),
+     path('admin/whatsapp/<int:message_id>/', whatsapp_message_detail, name='admin_whatsapp_detail'),
+diff --git a/core/admin_whatsapp.py b/core/admin_whatsapp.py
+index fb6b494..1cd7ca7 100644
+--- a/core/admin_whatsapp.py
++++ b/core/admin_whatsapp.py
+@@ -180,6 +180,10 @@ def _can_retry(message):
+     max_retries = max(0, int(getattr(settings, 'WHATSAPP_MAX_RETRIES', 5)))
+     code = (message.error_code or '').upper()
+     retryable = code in SAFE_RETRY_CODES or code.startswith('HTTP_5') or code in {
++        # Code 10 (Paid Message Account access) is permanent for automatic
++        # retries, but an administrator may queue one manual retry after the
++        # Meta asset permissions have been corrected.
++        'META_10',
+         'META_2', 'META_4', 'META_80007', 'META_130429', 'META_131000',
+         'META_131016', 'META_131056', 'META_131057', 'META_133004',
+     }
+diff --git a/core/test_whatsapp_admin.py b/core/test_whatsapp_admin.py
+index 827397d..0e61e6f 100644
+--- a/core/test_whatsapp_admin.py
++++ b/core/test_whatsapp_admin.py
+@@ -130,6 +130,18 @@ class WhatsAppAdminDashboardTests(TestCase):
+         self.assertEqual(attempt.trigger, WhatsAppMessageAttempt.Trigger.ADMIN_RETRY)
+         self.assertEqual(attempt.initiated_by, self.admin)
+
++    def test_meta_paid_message_account_error_can_only_be_manually_queued(self):
++        message = self.make_message(status=WhatsAppMessage.Status.FAILED, error_code='META_10', retry_count=0)
++        response = self.client.post(
++            reverse('admin_whatsapp_retry', args=(message.pk,)), {'confirm_retry': 'yes'},
++        )
++        self.assertRedirects(response, reverse('admin_whatsapp_detail', args=(message.pk,)))
++        message.refresh_from_db()
++        self.assertLessEqual(message.next_retry_at, timezone.now())
++        attempt = message.attempts.get()
++        self.assertEqual(attempt.trigger, WhatsAppMessageAttempt.Trigger.ADMIN_RETRY)
++        self.assertEqual(attempt.initiated_by, self.admin)
++
+     def test_delivered_and_read_messages_cannot_be_retried(self):
+         for status in (WhatsAppMessage.Status.DELIVERED, WhatsAppMessage.Status.READ):
+             message = self.make_message(status=status, error_code='HTTP_503')
+diff --git a/notifications/test_whatsapp_sender.py b/notifications/test_whatsapp_sender.py
+index 022e4f6..bff6c22 100644
+--- a/notifications/test_whatsapp_sender.py
++++ b/notifications/test_whatsapp_sender.py
+@@ -92,6 +92,29 @@ class WhatsAppSenderTests(TestCase):
+         self.assertNotIn('test-access-token', str(message.provider_response))
+         self.assertEqual(message.provider_response['access_token'], '[REDACTED]')
+
++    @patch('notifications.whatsapp.requests.post')
++    def test_non_json_meta_error_body_is_retained_redacted(self, post):
++        response = self.api_response(400)
++        response.json.side_effect = ValueError('response was not JSON')
++        response.text = (
++            'Bad request for +919876543210: Ajay SC-1001 '
++            'test-access-token test-meta-secret'
++        )
++        post.return_value = response
++
++        with self.assertRaises(WhatsAppSendError) as raised:
++            send_template_message(**self.kwargs)
++
++        provider_response = raised.exception.record.provider_response
++        self.assertEqual(raised.exception.code, 'HTTP_400')
++        self.assertIn('[REDACTED_PHONE]', provider_response['raw_body'])
++        self.assertIn('[REDACTED]', provider_response['raw_body'])
++        for sensitive in (
++            'test-access-token', 'test-meta-secret', '+919876543210',
++            'Ajay', 'SC-1001',
++        ):
++            self.assertNotIn(sensitive, str(provider_response))
++
+     @patch('notifications.whatsapp.requests.post')
+     def test_meta_error_diagnostics_are_logged_without_phone_or_template_parameters(self, post):
+         post.return_value = self.api_response(400, {
+diff --git a/notifications/test_whatsapp_worker.py b/notifications/test_whatsapp_worker.py
+index 95bc5be..e4d3833 100644
+--- a/notifications/test_whatsapp_worker.py
++++ b/notifications/test_whatsapp_worker.py
+@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
+ import requests
+ from django.contrib.auth import get_user_model
+ from django.core.management import call_command
+-from django.db import close_old_connections, connection
++from django.db import connection, connections
+ from django.test import TestCase, TransactionTestCase, override_settings
+ from django.utils import timezone
+
+@@ -95,6 +95,26 @@ class WhatsAppWorkerTests(TestCase):
+         self.assertIsNone(self.message.next_retry_at)
+         post.assert_called_once()
+
++    @patch('notifications.whatsapp.requests.post')
++    def test_paid_message_account_access_error_is_not_automatically_retried(self, post):
++        post.return_value = self.response(400, {
++            'error': {
++                'message': 'Viewer cannot access the provided Paid Message Account',
++                'type': 'OAuthException',
++                'code': 10,
++                'fbtrace_id': 'FTracePaidAccountTest',
++            },
++        })
++        call_command('process_whatsapp_outbox', '--once', stdout=StringIO())
++        self.message.refresh_from_db()
++        self.assertEqual(self.message.status, WhatsAppMessage.Status.FAILED)
++        self.assertEqual(self.message.error_code, 'META_10')
++        self.assertEqual(self.message.retry_count, 0)
++        self.assertIsNone(self.message.next_retry_at)
++        self.assertIn('Paid Message Account', self.message.error_details)
++        self.assertEqual(self.message.provider_response['error']['fbtrace_id'], 'FTracePaidAccountTest')
++        post.assert_called_once()
++
+     @patch('notifications.whatsapp.requests.post')
+     @override_settings(WHATSAPP_MAX_RETRIES=1)
+     def test_maximum_retry_limit_stops_scheduling(self, post):
+@@ -205,12 +225,12 @@ class WhatsAppWorkerConcurrencyTests(TransactionTestCase):
+         start = Barrier(2)
+
+         def claim_in_worker():
+-            close_old_connections()
++            connections.close_all()
+             try:
+                 start.wait(timeout=5)
+                 return claim_outbox_batch(batch_size=1)
+             finally:
+-                close_old_connections()
++                connections.close_all()
+
+         with ThreadPoolExecutor(max_workers=2) as executor:
+             results = list(executor.map(lambda _index: claim_in_worker(), range(2)))
+diff --git a/notifications/whatsapp.py b/notifications/whatsapp.py
+index 3536555..c80ce07 100644
+--- a/notifications/whatsapp.py
++++ b/notifications/whatsapp.py
+@@ -461,13 +461,25 @@ def send_template_message(
+         response_data = response.json()
+     except (ValueError, AttributeError):
+         response_data = None
+-    safe_response = _safe_response(response_data, (access_token, getattr(settings, 'META_APP_SECRET', '')))
++    app_secret = getattr(settings, 'META_APP_SECRET', '')
++    safe_response = _safe_response(response_data, (access_token, app_secret))
++    if response_data is None and response.status_code >= 400:
++        # Some proxy/API failures return non-JSON bodies. Preserve a bounded,
++        # redacted diagnostic instead of leaving provider_response at its
++        # default empty object, which hides the response that caused the error.
++        raw_body = getattr(response, 'text', '') or ''
++        safe_response = {
++            'raw_body': _safe_meta_log_value(
++                raw_body, secrets=(access_token, app_secret),
++                recipient_phone=phone, parameters=body_parameters,
++                redact_message=True,
++            )[:4000],
++        }
+     error = response_data.get('error') if isinstance(response_data, dict) else None
+     if response.status_code >= 400 or error:
+         if not isinstance(error, dict):
+             error = {}
+         meta_code = error.get('code')
+-        app_secret = getattr(settings, 'META_APP_SECRET', '')
+         log_secrets = (access_token, app_secret)
+         meta_message = _safe_meta_log_value(
+             error.get('message'), secrets=log_secrets, recipient_phone=phone,
+diff --git a/requirements.txt b/requirements.txt
+index 2f9f0f0..93e3f66 100644
+--- a/requirements.txt
++++ b/requirements.txt
+@@ -8,5 +8,5 @@ psycopg2-binary>=2.9.9,<3
+ requests>=2.32.0,<3.0
+ channels[daphne]>=4.2,<5
+ channels-redis>=4.2,<5
+-pywebpush>=2.0,<3
++pywebpush==2.5.0

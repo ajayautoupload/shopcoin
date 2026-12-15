@@ -4,6 +4,7 @@ from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
 from tempfile import gettempdir
+from unittest.mock import Mock, patch
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
@@ -553,12 +554,109 @@ class ShopCustomerManagementTests(TestCase):
         self.assertEqual(bill.status, Bill.Status.CANCELLED)
         self.assertEqual(credit.status, Credit.Status.CANCELLED)
 
+    def test_bill_cancellation_is_idempotently_blocked_after_first_cancel(self):
+        self.client.post(reverse('shops:customer_create'), self.customer_data(phone='9876501242'))
+        customer = CustomerProfile.objects.get(phone='+919876501242')
+        bill = Bill.objects.create(shop=self.shop, customer=customer, created_by=self.owner, subtotal='500.00', discount='0.00', total_amount='500.00', paid_amount='0.00', payment_status=Bill.PaymentStatus.UNPAID)
+        Credit.objects.create(shop=self.shop, customer=customer, bill=bill, created_by=self.owner, original_amount='500.00')
+        url = reverse('shops:bill_delete', args=[bill.pk])
+        self.assertEqual(self.client.post(url).status_code, 302)
+        second = self.client.post(url)
+        self.assertEqual(second.status_code, 200)
+        bill.refresh_from_db()
+        self.assertEqual(bill.status, Bill.Status.CANCELLED)
+        self.assertEqual(bill.payments.count(), 0)
+        self.assertEqual(Credit.objects.filter(bill=bill, status=Credit.Status.CANCELLED).count(), 1)
+
+    def test_other_shopkeeper_cannot_cancel_bill(self):
+        self.client.post(reverse('shops:customer_create'), self.customer_data(phone='9876501243'))
+        customer = CustomerProfile.objects.get(phone='+919876501243')
+        bill = Bill.objects.create(shop=self.shop, customer=customer, created_by=self.owner, subtotal='500.00', discount='0.00', total_amount='500.00')
+        self.client.force_login(self.other_shop.owner)
+        url = reverse('shops:bill_delete', args=[bill.pk])
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.post(url).status_code, 404)
+        bill.refresh_from_db()
+        self.assertEqual(bill.status, Bill.Status.COMPLETED)
+
     def test_customer_and_bill_management_are_shop_scoped(self):
         self.client.post(reverse('shops:customer_create'), self.customer_data())
         customer = CustomerProfile.objects.get(phone='+919876501234')
         self.client.force_login(self.other_shop.owner)
         self.assertEqual(self.client.get(reverse('shops:customer_edit', args=[customer.pk])).status_code, 404)
         self.assertEqual(self.client.get(reverse('shops:customer_delete', args=[customer.pk])).status_code, 404)
+
+
+class WhatsAppBillShareTests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user('wa-bill-owner', password='StrongPass!482')
+        UserProfile.objects.create(user=self.owner, role=UserProfile.Role.SHOPKEEPER)
+        ShopkeeperProfile.objects.create(user=self.owner, phone='9123456789')
+        self.shop = Shop.objects.create(owner=self.owner, name='WhatsApp Bill Shop', phone='9123456789', address='10 Main', city='Pune', state='Maharashtra', pincode='411001', status=Shop.Status.APPROVED)
+        self.customer_user = User.objects.create_user('wa-bill-customer', password='StrongPass!482', first_name='Riya', last_name='Shah')
+        UserProfile.objects.create(user=self.customer_user, role=UserProfile.Role.CUSTOMER)
+        self.customer = CustomerProfile.objects.create(user=self.customer_user, phone='+919876501234', connected_shop=self.shop)
+        self.bill = Bill.objects.create(shop=self.shop, customer=self.customer, created_by=self.owner, subtotal='250.00', discount='10.00', total_amount='240.00', paid_amount='240.00')
+        self.client.force_login(self.owner)
+
+    def test_bill_detail_and_customer_bill_history_show_shopkeeper_link(self):
+        from urllib.parse import parse_qs, urlsplit
+        detail = self.client.get(reverse('shops:bill_detail', args=[self.bill.pk]))
+        history = self.client.get(reverse('shops:customer_detail', args=[self.customer.pk]))
+        self.assertContains(detail, 'Edit bill')
+        self.assertContains(detail, 'WhatsApp')
+        self.assertContains(detail, 'https://wa.me/919876501234?text=')
+        self.assertContains(history, 'https://wa.me/919876501234?text=')
+        message = parse_qs(urlsplit(detail.context['bill'].whatsapp_wa_url).query)['text'][0]
+        self.assertIn('Riya Shah', message)
+        self.assertIn(self.shop.name, message)
+        self.assertIn(self.bill.bill_number, message)
+        self.assertIn('₹240.00', message)
+        self.assertIn(f'https://shopcoin.in/customer/store/{self.shop.slug}/', message)
+        self.assertIn('https://shopcoin.in/customer/login/', message)
+        self.assertNotIn('₹0.00 के ShopCoin मिले', message)
+
+    def test_bill_values_and_message_are_dynamic_and_url_encoded(self):
+        from urllib.parse import parse_qs, urlsplit
+        from shops.views import _set_bill_wa_me_url
+        self.customer_user.first_name = 'Asha & Co'
+        self.customer_user.save(update_fields=['first_name'])
+        self.bill.bill_number = 'SC-INV-77'
+        self.bill.total_amount = Decimal('1234.50')
+        self.bill.save(update_fields=['bill_number', 'total_amount'])
+        _set_bill_wa_me_url(self.bill)
+        parsed = urlsplit(self.bill.whatsapp_wa_url)
+        message = parse_qs(parsed.query)['text'][0]
+        self.assertEqual(parsed.path, '/919876501234')
+        self.assertIn('Asha & Co', message)
+        self.assertIn('SC-INV-77', message)
+        self.assertIn('₹1234.50', message)
+        self.assertIn('%E0%A4%A8', parsed.query)
+        self.assertNotIn('250.00', message)
+
+    def test_invalid_or_missing_phone_shows_clear_error_without_wa_link(self):
+        self.customer.phone = ''
+        self.customer.save(update_fields=['phone'])
+        response = self.client.get(reverse('shops:bill_detail', args=[self.bill.pk]))
+        self.assertContains(response, 'Valid WhatsApp number unavailable')
+        self.assertNotContains(response, 'https://wa.me/')
+
+    def test_other_shopkeeper_cannot_view_bill_or_wa_button(self):
+        other = User.objects.create_user('wa-other', password='StrongPass!482')
+        UserProfile.objects.create(user=other, role=UserProfile.Role.SHOPKEEPER)
+        ShopkeeperProfile.objects.create(user=other, phone='9123456788')
+        self.client.force_login(other)
+        self.assertEqual(self.client.get(reverse('shops:bill_detail', args=[self.bill.pk])).status_code, 404)
+
+    def test_customer_account_cannot_access_shopkeeper_bill_actions(self):
+        self.client.force_login(self.customer_user)
+        self.assertNotEqual(self.client.get(reverse('shops:bill_detail', args=[self.bill.pk])).status_code, 200)
+
+    def test_manual_share_has_no_post_route_or_outbox_record(self):
+        from notifications.models import WhatsAppMessage
+        self.assertFalse(any(getattr(route, 'name', '') == 'bill_whatsapp_send' for route in __import__('shops.urls', fromlist=['urlpatterns']).urlpatterns))
+        self.client.get(reverse('shops:bill_detail', args=[self.bill.pk]))
+        self.assertFalse(WhatsAppMessage.objects.filter(bill=self.bill, notification_type='BILL_MANUAL_SHARE').exists())
 
 class ShopkeeperCatalogueManagementTests(TestCase):
     def setUp(self):
@@ -578,7 +676,7 @@ class ShopkeeperCatalogueManagementTests(TestCase):
         return Shop.objects.create(owner=owner, name=name, slug=slug, phone='1111111111', address='10 Demo Street', city='Samplepur', state='Demostate', pincode='000000', status=Shop.Status.APPROVED)
 
     def product_data(self, **extra):
-        return {'name': 'Cotton Shirt', 'price': '999.00', 'discount_price': '799.00', 'category': 'Shirts', 'sizes': 'M, L, XL', 'colors': 'Blue', 'description': 'Soft cotton shirt.', 'is_new': 'on', 'is_active': 'on', **extra}
+        return {'name': 'Cotton Shirt', 'price': '999.00', 'discount_price': '799.00', 'category': 'Shirts', 'sizes': 'M, L, XL', 'colors': 'Blue', 'stock': '0', 'description': 'Soft cotton shirt.', 'is_new': 'on', 'is_active': 'on', **extra}
 
     def test_shopkeeper_creates_product_for_own_shop_even_if_shop_field_is_spoofed(self):
         response = self.client.post(reverse('shops:product_create'), self.product_data(shop=self.other_shop.pk))

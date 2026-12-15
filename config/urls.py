@@ -24,8 +24,11 @@ from django.urls import include, path, re_path
 from core.admin_dashboard import admin_dashboard
 from core.admin_whatsapp import whatsapp_manual_retry, whatsapp_message_detail, whatsapp_message_list
 from core.views import serve_local_media
+from core.health import live, ready
 
 urlpatterns = [
+    path('healthz/', live, name='health_live'),
+    path('readyz/', ready, name='health_ready'),
     path('admin/', admin_dashboard, name='admin_dashboard'),
     path('admin/whatsapp/', whatsapp_message_list, name='admin_whatsapp_messages'),
     path('admin/whatsapp/<int:message_id>/', whatsapp_message_detail, name='admin_whatsapp_detail'),

@@ -1,0 +1,12 @@
+shopcoin.in, www.shopcoin.in {
+	encode zstd gzip
+	log {
+		# SHOPCOIN_CADDY_LOG_FILE is set by Install-ShopCoinServices.ps1 from
+		# its LogDirectory argument. Quote it so paths with spaces remain one token.
+		output file "{$SHOPCOIN_CADDY_LOG_FILE}" {
+			roll_size 20MiB
+			roll_keep 10
+		}
+	}
+	reverse_proxy 127.0.0.1:8000
+}

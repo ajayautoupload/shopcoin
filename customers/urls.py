@@ -14,6 +14,7 @@ urlpatterns = [
     path('customer/history/', views.shopping_history, name='history'),
     path('customer/history/<int:bill_id>/', views.bill_detail, name='bill_detail'),
     path('customer/shop/', views.shop, name='shop'),
+    path('customer/store/<slug:shop_slug>/', views.shop_by_slug, name='shop_by_slug'),
     path('customer/coin-rules/', views.coin_rules, name='coin_rules'),
     path('customer/shop/<slug:slug>/', views.product_detail, name='product_detail'),
     path('customer/rewards/', lambda request: redirect('customers:shop'), name='rewards'),

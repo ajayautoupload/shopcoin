@@ -112,7 +112,10 @@
       soundEnabled = Boolean(event.detail?.enabled); syncSoundButton();
       if (soundEnabled) { try { audioContext ||= new (window.AudioContext || window.webkitAudioContext)(); audioContext.resume(); beep(); } catch (_) {} }
     });
+    const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+    const isStandaloneApp = window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
     const subscribeForPush = async () => {
+      if (isIOS && !isStandaloneApp) return 'needs-install';
       if (!chat.dataset.vapidPublicKey) return false;
       if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return false;
       let permission = Notification.permission;
@@ -129,6 +132,10 @@
       await request(chat.dataset.pushSubscribeUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...subscription.toJSON(), sound_enabled: soundPreference }) });
       return true;
     };
+    const pushStatusText = (result) => result === 'needs-install'
+      ? (hindi() ? 'पहले Safari में Share → Add to Home Screen से ऐप इंस्टॉल करें, फिर नोटिफिकेशन चालू करें।' : 'First install ShopCoin from Safari using Share → Add to Home Screen, then enable notifications.')
+      : result ? (hindi() ? 'फोन नोटिफिकेशन चालू हैं।' : 'Phone notifications are enabled.')
+        : (hindi() ? 'ब्राउज़र ने नोटिफिकेशन की अनुमति नहीं दी।' : 'Browser notification permission was not granted.');
     alertButton?.addEventListener('click', async (event) => {
       soundEnabled = !soundEnabled;
       try { localStorage.setItem('shopcoin-chat-sound', soundEnabled ? 'on' : 'off'); } catch (_) {}
@@ -137,7 +144,7 @@
       try { audioContext ||= new (window.AudioContext || window.webkitAudioContext)(); await audioContext.resume(); if (soundEnabled) beep(); } catch (_) {}
       syncSoundButton();
       if (soundEnabled && chat.dataset.vapidPublicKey) {
-        try { const enabled = await subscribeForPush(); status.textContent = enabled ? (hindi() ? 'फोन नोटिफिकेशन चालू हैं।' : 'Phone notifications are enabled.') : (hindi() ? 'ब्राउज़र ने नोटिफिकेशन की अनुमति नहीं दी।' : 'Browser notification permission was not granted.'); }
+        try { const enabled = await subscribeForPush(); status.textContent = pushStatusText(enabled); }
         catch (_) { status.textContent = hindi() ? 'फोन नोटिफिकेशन सेट नहीं हो सके।' : 'Phone notifications could not be enabled.'; }
       }
     });
@@ -145,7 +152,7 @@
       event.currentTarget.disabled = true;
       try {
         const enabled = await subscribeForPush();
-        status.textContent = enabled ? (hindi() ? 'फोन नोटिफिकेशन चालू हैं।' : 'Phone notifications are enabled.') : (hindi() ? 'ब्राउज़र ने नोटिफिकेशन की अनुमति नहीं दी।' : 'Browser notification permission was not granted.');
+        status.textContent = pushStatusText(enabled);
       } catch (_) {
         status.textContent = hindi() ? 'फोन नोटिफिकेशन सेट नहीं हो सके।' : 'Phone notifications could not be enabled.';
       } finally { event.currentTarget.disabled = false; }

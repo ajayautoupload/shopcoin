@@ -1,0 +1,3 @@
+{% extends 'base.html' %}
+{% block title %}Product orders · Shop Coin{% endblock %}
+{% block content %}<main class="container app-shell py-4"><header class="page-heading"><h1>Product orders</h1></header>{% for order in orders %}<article class="panel-card p-3 mb-2"><strong>{{ order.customer.user.get_full_name|default:order.customer.phone }}</strong><div>{{ order.customer.phone }} · {{ order.product.name }} × {{ order.quantity }}</div><small>{{ order.created_at|date:'d M Y, H:i' }} · {{ order.get_status_display }}</small></article>{% empty %}<p>No product orders yet.</p>{% endfor %}</main>{% endblock %}

@@ -7,7 +7,7 @@ from django.core.signing import BadSignature, SignatureExpired
 from django.db import IntegrityError, transaction
 from django.db.models import Count, DecimalField, ExpressionWrapper, F, Q, Sum, Value
 from django.db.models.functions import Coalesce
-from django.http import Http404
+from django.http import Http404, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_http_methods, require_POST
@@ -15,8 +15,8 @@ from accounts.decorators import shopkeeper_required
 from accounts.forms import ShopkeeperCustomerEditForm, ShopkeeperCustomerForm, ShopkeeperProfileForm, _phone_variants
 from accounts.models import CustomerProfile, UserProfile
 from offers.models import ShopAd
-from .forms import BillCustomerDetailsForm, ProductForm, ShopAdForm, ShopForm
-from .models import Product, Shop
+from .forms import BillCustomerDetailsForm, ProductForm, ProductVariantForm, ShopAdForm, ShopForm
+from .models import Product, ProductImage, ProductOrder, Shop
 from accounts.services import create_customer_for_shopkeeper, deactivate_customer_account, resolve_customer_for_billing
 from .access import get_current_shopkeeper_shop, is_approved_shop, shop_is_owned_by
 from django.utils import timezone
@@ -181,6 +181,9 @@ def product_create(request):
         product = form.save(commit=False)
         product.shop = shop
         product.save()
+        images = request.FILES.getlist('gallery_images')
+        for position, image in enumerate(images[:20]):
+            ProductImage.objects.create(product=product, image=image, position=position)
         messages.success(request, f'{product.name} was added to your products.')
         return redirect('shops:products')
     return render(request, 'shopkeeper/product_form.html', {'form': form, 'page_title': 'Add product'})
@@ -193,10 +196,66 @@ def product_edit(request, pk):
     files = request.FILES if request.method == 'POST' else None
     form = ProductForm(data, files, instance=product)
     if request.method == 'POST' and form.is_valid():
-        form.save()
+        product = form.save()
+        start = product.gallery_images.count()
+        for position, image in enumerate(request.FILES.getlist('gallery_images')[:20], start=start):
+            ProductImage.objects.create(product=product, image=image, position=position)
         messages.success(request, f'{product.name} was updated.')
         return redirect('shops:products')
     return render(request, 'shopkeeper/product_form.html', {'form': form, 'product': product, 'page_title': 'Edit product'})
+
+
+@shopkeeper_required
+def product_orders(request):
+    shop = get_current_shopkeeper_shop(request.user)
+    orders = ProductOrder.objects.filter(shop=shop).select_related('customer__user', 'product').order_by('-created_at')
+    return render(request, 'shopkeeper/product_orders.html', {'shop': shop, 'orders': orders})
+
+
+@shopkeeper_required
+@require_http_methods(['GET', 'POST'])
+def product_variant_manage(request, pk, variant_id=None):
+    shop = get_current_shopkeeper_shop(request.user)
+    product = get_object_or_404(Product, pk=pk, shop=shop)
+    variant = get_object_or_404(ProductVariant, pk=variant_id, product=product) if variant_id else None
+    if request.method == 'POST' and request.POST.get('action') == 'delete' and variant:
+        variant.delete()
+        messages.success(request, 'Color variant removed.')
+        return redirect('shops:product_variants', pk=product.pk)
+    form = ProductVariantForm(request.POST or None, instance=variant, shop=shop, product=product)
+    if request.method == 'POST' and request.POST.get('action') != 'delete' and form.is_valid():
+        try:
+            form.save()
+        except IntegrityError:
+            form.add_error('color_name', 'This color already has a related product.')
+        else:
+            messages.success(request, 'Color variant saved.')
+            return redirect('shops:product_variants', pk=product.pk)
+    variants = ProductVariant.objects.filter(product=product).select_related('variant_product')
+    return render(request, 'shopkeeper/product_variants.html', {'product': product, 'form': form, 'variants': variants, 'editing': bool(variant)})
+
+
+@shopkeeper_required
+@require_POST
+def product_image_manage(request, pk):
+    product = get_object_or_404(Product, pk=pk, shop__owner=request.user)
+    image_ids = request.POST.getlist('image_ids')
+    action = request.POST.get('action')
+    if action == 'delete':
+        image = get_object_or_404(ProductImage, pk=request.POST.get('image_id'), product=product)
+        image.image.delete(save=False)
+        image.delete()
+    elif action == 'reorder':
+        by_id = {str(item.pk): item for item in ProductImage.objects.filter(product=product, pk__in=image_ids)}
+        if len(image_ids) != len(set(image_ids)) or set(by_id) != set(image_ids):
+            return HttpResponseBadRequest('Invalid image order.')
+        with transaction.atomic():
+            for position, image_id in enumerate(image_ids):
+                image = by_id[image_id]
+                ProductImage.objects.filter(pk=image.pk, product=product).update(position=position)
+    else:
+        return HttpResponseBadRequest('Invalid image action.')
+    return redirect('shops:product_variants', pk=product.pk)
 
 
 @shopkeeper_required
@@ -617,7 +676,45 @@ def bill_detail(request, bill_id):
             CoinRedemptionRequest.Status.REJECTED,
         )
     )
+    _set_bill_wa_me_url(bill)
     return render(request, 'shopkeeper/bill_detail.html', {'bill': bill, 'audience': 'shopkeeper', 'payment_history': payment_history, 'can_edit_bill': can_edit_bill, 'edit_deadline': edit_deadline, 'redemption_request': redemption_request, 'legacy_redemption_pending': legacy_redemption_pending, 'edit_history': bill.edit_history.all()})
+
+
+def _set_bill_wa_me_url(bill):
+    from urllib.parse import quote
+    from django.urls import reverse
+    from notifications.whatsapp import _normalize_phone
+    try:
+        phone = _normalize_phone(bill.customer.phone)
+    except ValueError:
+        bill.whatsapp_phone_valid = False
+        bill.whatsapp_wa_url = ''
+        return
+    bill.whatsapp_phone_valid = True
+    customer_name = bill.customer.user.get_full_name().strip() or bill.customer.user.get_username()
+    bill.shop_url = f'https://shopcoin.in{reverse("customers:shop_by_slug", args=[bill.shop.slug])}'
+    bill.login_url = 'https://shopcoin.in/customer/login/'
+    message = (
+        f'नमस्ते {customer_name} जी! 🙏\n\n'
+        f'आपने हमारी दुकान {bill.shop.name} से ₹{bill.total_amount:.2f} की खरीदारी की है।\n'
+        f'Bill Number: {bill.bill_number}\n\n'
+        'हमारी दुकान से खरीदारी करने के लिए आपका बहुत-बहुत धन्यवाद! ❤️\n\n'
+        '🛍️ हमारी दुकान के सभी Products देखने और अगली खरीदारी करने के लिए यहाँ क्लिक करें:\n\n'
+        f'👉 {bill.shop.name} के Products और Coins देखें: '
+        f'{bill.shop_url}\n\n'
+        f'👉 OPEN {bill.login_url}\n\n'
+        'अपने मोबाइल नंबर से लॉगिन करें।\n\n'
+        'आपका दिन शुभ हो! 😊🎉'
+    )
+    earned_value = bill.coin_value_amount or Decimal('0.00')
+    if earned_value > 0:
+        reward_text = (
+            f'🎉 इस खरीदारी पर आपको ₹{earned_value:.2f} के ShopCoin मिले हैं!\n\n'
+            f'💰 इन ₹{earned_value:.2f} ShopCoin का इस्तेमाल आप हमारी दुकान से अगली खरीदारी पर डिस्काउंट पाने के लिए कर सकते हैं।\n\n'
+        )
+        marker = 'हमारी दुकान से खरीदारी करने के लिए आपका बहुत-बहुत धन्यवाद! ❤️\n\n'
+        message = message.replace(marker, marker + reward_text)
+    bill.whatsapp_wa_url = f'https://wa.me/{phone}?text={quote(message, safe="")}'
 
 
 @shopkeeper_required
@@ -704,11 +801,13 @@ def customer_detail(request, customer_id):
         connected_shop=shop, is_deleted=False, user__is_active=True,
         user__profile__role='CUSTOMER', user__profile__is_deleted=False,
     )
-    bills = Bill.objects.filter(shop=shop, customer=customer).prefetch_related('items', 'edit_history')
+    bills = list(Bill.objects.filter(shop=shop, customer=customer).prefetch_related('items', 'edit_history'))
     for bill in bills:
         bill.can_shopkeeper_edit = (
             bill.created_by_id == request.user.pk and bill.status == Bill.Status.COMPLETED
         )
+    for bill in bills:
+        _set_bill_wa_me_url(bill)
     coin_summary = get_customer_coin_summary(customer, shop)
     wallet = coin_summary['wallet']
     summary = {

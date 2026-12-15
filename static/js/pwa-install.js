@@ -1,4 +1,9 @@
 (() => {
+  // Register at the root on every route, including an already-installed PWA.
+  // Installation UI may be absent or standalone mode may return early.
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    navigator.serviceWorker.register('/service-worker.js', { scope: '/', updateViaCache: 'none' }).catch(() => {});
+  }
   const card = document.querySelector('[data-pwa-install-card]');
   if (!card) return;
   const button = card.querySelector('[data-pwa-install-button]');
@@ -41,7 +46,4 @@
   if (isIOS) showHelp(strings.ios);
   else if (isAndroidChrome) showHelp(strings.android);
 
-  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-    navigator.serviceWorker.register('/service-worker.js', { scope: '/', updateViaCache: 'none' }).catch(() => {});
-  }
 })();

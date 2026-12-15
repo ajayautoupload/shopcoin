@@ -11,36 +11,21 @@ venv\Scripts\python.exe manage.py migrate
 venv\Scripts\python.exe manage.py runserver
 ```
 
-Install dependencies in that environment with `venv\Scripts\python.exe -m pip install -r requirements.txt` when setting up a new machine.
+Install dependencies in that environment with `venv\Scripts\python.exe -m pip install -r requirements.txt -c requirements-lock.txt` when setting up a new machine. The lock file reflects the audited Python 3.13 package set; validate the install from a clean machine before a release.
 
-Optional environment settings are `DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`, `DJANGO_DB_PATH`, `DATABASE_URL`, `DB_CONN_MAX_AGE`, and `DJANGO_MEDIA_ROOT`. Copy `.env.example` to `.env` for local configuration. If `DATABASE_URL` is set to a PostgreSQL URL, Django connects to PostgreSQL; otherwise local development keeps using SQLite. Do not commit `.env` or expose its database credentials. When `DEBUG=true`, Django serves local uploaded media from `MEDIA_URL` (`/media/` by default).
+Local settings include `DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`, `DJANGO_DB_PATH`, `DATABASE_URL`, `DB_CONN_MAX_AGE`, and `DJANGO_MEDIA_ROOT`. Copy `.env.example` to `.env` for local configuration. If `DATABASE_URL` is set to a PostgreSQL URL, Django connects to PostgreSQL; otherwise local development keeps using SQLite. Do not commit `.env` or expose its database credentials. When `DEBUG=true`, Django serves local uploaded media from `MEDIA_URL` (`/media/` by default). Production additionally requires `DJANGO_ENV=production`, explicit `DJANGO_DEBUG=false`, `DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS`, `DJANGO_CSRF_TRUSTED_ORIGINS`, PostgreSQL in `DATABASE_URL`, and a TLS `REDIS_URL`.
 
-## Deploy on Render
+## Production deployment
 
-The app uses SQLite by default, or PostgreSQL when `DATABASE_URL` is configured. For Neon, set `DATABASE_URL` in the Render service to the pooled connection string from the correct Neon project/branch. Keep the direct/unpooled URL in `DATABASE_URL_UNPOOLED` only if an administrative script needs it; Django uses the pooled URL for normal app traffic. The database URL is a password-bearing secret: set it in Render's private environment settings, not in source control. The PostgreSQL driver is installed from `requirements.txt`, and production PostgreSQL connections require SSL. Without `DATABASE_URL`, Render continues to use SQLite; a persistent disk is needed for that fallback, and Render Free does not provide one.
+Production mode now requires explicit `DJANGO_DEBUG=false`, a strong `DJANGO_SECRET_KEY`, PostgreSQL, TLS Redis, explicit `DJANGO_ALLOWED_HOSTS`, and HTTPS `DJANGO_CSRF_TRUSTED_ORIGINS`. SQLite remains available only in local development. Do not copy the local `.env` to a server.
 
-- `DJANGO_SECRET_KEY`: generate a private, strong value in Render.
-- `DJANGO_DEBUG`: `false`.
-- `DATABASE_URL`: pooled Neon PostgreSQL connection URL (recommended for the live service).
-- `DATABASE_URL_UNPOOLED`: optional direct Neon URL for one-off administration; not read by Django's default database setting.
-- `DJANGO_DB_PATH`: `/var/data/db.sqlite3` only if you intentionally keep the SQLite fallback.
-- `DJANGO_ALLOWED_HOSTS`: optional when using the Render-provided hostname; set your hostnames if using a custom domain.
-- `DJANGO_CSRF_TRUSTED_ORIGINS`: optional comma-separated HTTPS origins for custom domains.
+The checked-in `start.sh` is a Render/Bash helper that runs migrations and starts Daphne. It is not a Windows service setup and should not be used as a Windows Server startup command. The earlier documentation describing Gunicorn/WSGI and SQLite production fallback was incorrect. For the Windows Server deployment target, see [the Windows VPS runbook](docs/windows-vps-production.md). That runbook describes preparation only; it does not mean the VPS has been configured.
 
-Uploaded images are user media, not static files. WhiteNoise serves static assets; it does not store uploads. Local development uses `MEDIA_ROOT` and `/media/`. Render Free storage is ephemeral, so without R2 the app logs a clear warning and uses temporary local media; uploaded images may disappear after a restart or redeploy. This fallback is not permanent storage.
+Uploaded images are user media, not static files. WhiteNoise serves static assets; it does not persist uploads. Configure complete Cloudflare R2 storage or set a persistent `DJANGO_MEDIA_ROOT` with backups. Without object storage, production uses a local filesystem fallback and emits a warning; that fallback is temporary if its disk is ephemeral. Before switching an environment with existing files, copy/backup them and use `python manage.py sync_media_to_object_storage`; the command keeps local copies.
 
-Cloudflare R2 is the configured provider target. Create an R2 bucket, an S3 API token with object read/write access, and attach a public custom domain to the bucket. On Render, add these variables privately (never put secret values in source control):
+Run `python manage.py check_runtime_services` to probe database and Redis without printing connection URLs. `/healthz/` is liveness and `/readyz/` is readiness. Use the management command and HTTP probe only after the production environment has been configured.
 
-- `AWS_STORAGE_BUCKET_NAME`: R2 bucket name.
-- `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`: R2 S3 token credentials.
-- `AWS_S3_ENDPOINT_URL`: `https://<account-id>.r2.cloudflarestorage.com`.
-- `AWS_S3_CUSTOM_DOMAIN`: custom-domain hostname only, without `https://`.
-- `AWS_S3_REGION_NAME`: defaults to `auto`.
-- `AWS_QUERYSTRING_AUTH`: defaults to `false` so image URLs do not expire.
-
-When the complete R2 configuration is present, production uses R2. When it is absent or incomplete, Django starts with filesystem media and logs that uploads are temporary, along with missing setting names for partial configuration. Local development continues using SQLite (unless `DATABASE_URL` is set) and local filesystem media when `DJANGO_DEBUG=true` and no R2 values are supplied. Database settings and existing media paths are unchanged. Before switching an environment with local files, configure the target storage and run `python manage.py sync_media_to_object_storage`; the command skips existing objects, copies matching paths, and keeps local copies. Files already lost from an ephemeral Render instance cannot be recovered by this command and must be restored from a local/backup copy.
-
-Use `bash build.sh` as the build command and `bash start.sh` as the start command. The build script installs requirements and collects static files. It skips migrations on Render because the persistent disk is unavailable during the build; the start script applies migrations after the service disk is mounted, then starts `config.wsgi:application` with Gunicorn. Run a single web-service instance because a disk-backed SQLite database cannot be shared across multiple instances. The local default remains `db.sqlite3` in the project directory.
+`python manage.py backup_shopcoin --output-dir <protected-backup-directory>` creates a new database backup and a media archive when `MEDIA_ROOT` exists. Keep backups off-host, access controlled, and test restores only into a new isolated staging database/directory. See the Windows VPS runbook for the non-destructive procedure.
 
 ## Main routes
 

@@ -4,6 +4,7 @@ from django.views.decorators.http import require_POST
 from django.contrib.auth import views as auth_views
 from django.contrib.auth import logout
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.db.models import Case, DecimalField, ExpressionWrapper, F, Q, Sum, Value, When
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods
@@ -13,7 +14,7 @@ from django.utils.decorators import method_decorator
 from accounts.decorators import customer_required
 from accounts.forms import CustomerProfileForm, NotificationSettingsForm, PrivacySettingsForm
 from offers.models import ShopAd
-from shops.models import Product, Shop
+from shops.models import Product, ProductImage, ProductOrder, ProductVariant, Shop
 from accounts.services import deactivate_customer_account
 from wallet.models import CoinRedemption, CoinRedemptionRequest, CoinRule, WebsiteEngagement
 from wallet.services import begin_website_engagement, get_customer_coin_summary, record_website_engagement_heartbeat
@@ -183,6 +184,23 @@ def shop(request):
 
 
 @customer_required
+def shop_by_slug(request, shop_slug):
+    """Show a bill's shop storefront without changing the customer's connection."""
+    profile = request.user.customer_profile
+    from shops.models import Shop
+    shop = get_object_or_404(Shop, slug=shop_slug, status=Shop.Status.APPROVED)
+    products = Product.objects.filter(shop=shop, is_active=True).order_by('-is_new', '-created_at')
+    today = timezone.localdate()
+    ads = ShopAd.objects.filter(shop=shop, is_active=True, start_date__lte=today, end_date__gte=today).order_by('display_order', 'start_date', '-created_at')
+    offers = shop.offers.filter(is_active=True).filter(
+        Q(starts_at__isnull=True) | Q(starts_at__lte=timezone.now()),
+        Q(ends_at__isnull=True) | Q(ends_at__gt=timezone.now()),
+    )
+    categories = products.exclude(category='').values_list('category', flat=True).distinct()
+    return render(request, 'customer/shop.html', {'profile': profile, 'shop': shop, 'products': products, 'offers': offers, 'ads': ads, 'categories': categories})
+
+
+@customer_required
 def coin_rules(request):
     profile = request.user.customer_profile
     shop = profile.connected_shop
@@ -208,13 +226,71 @@ def product_detail(request, slug):
     if not profile.connected_shop_id:
         get_object_or_404(Product, pk=-1)
     product = get_object_or_404(
-        Product.objects.select_related('shop'),
+        Product.objects.select_related('shop').prefetch_related('gallery_images'),
         slug=slug,
         shop_id=profile.connected_shop_id,
         shop__status=Shop.Status.APPROVED,
         is_active=True,
     )
-    return render(request, 'customer/product_detail.html', {'product': product, 'shop': profile.connected_shop})
+    if request.method == 'POST':
+        try:
+            quantity = int(request.POST.get('quantity', '1'))
+            if quantity < 1:
+                raise ValueError
+            variant_id = request.POST.get('variant_id') or None
+            with transaction.atomic():
+                item = Product.objects.select_for_update().select_related('shop').get(
+                    pk=product.pk, shop_id=profile.connected_shop_id, is_active=True,
+                )
+                if variant_id:
+                    allowed_variant = ProductVariant.objects.filter(
+                        pk=variant_id, variant_product=item, product__shop=item.shop,
+                        variant_product__is_active=True,
+                    ).select_related('variant_product').first()
+                    if not allowed_variant:
+                        raise ValidationError('Choose an available color option.')
+                    item = Product.objects.select_for_update().select_related('shop').get(pk=allowed_variant.variant_product_id)
+                    variant = allowed_variant
+                else:
+                    variant = None
+                if item.stock < quantity:
+                    raise ValidationError('The requested quantity is not available.')
+                item.stock -= quantity
+                item.save(update_fields=('stock', 'updated_at'))
+                order = ProductOrder.objects.create(
+                    shop=item.shop, customer=profile, product=item, variant=variant,
+                    quantity=quantity, unit_price=item.effective_price,
+                )
+                from notifications.models import InAppNotification
+                InAppNotification.objects.create(
+                    user=item.shop.owner, event_key=f'product-order:{order.reference}',
+                    title='New product order',
+                    message=f'{request.user.get_full_name() or request.user.get_username()} ordered {quantity} × {item.name}.',
+                    url='/shopkeeper/orders/',
+                )
+                transaction.on_commit(lambda owner=item.shop.owner_id, oid=order.pk: _push_product_order(owner, oid))
+        except (ValueError, TypeError):
+            messages.error(request, 'Enter a valid quantity.')
+        except ValidationError as error:
+            messages.error(request, error.messages[0])
+        else:
+            messages.success(request, 'Your order has been placed.')
+            return redirect('customers:product_detail', slug=product.slug)
+    images = list(product.gallery_images.all())
+    if product.image:
+        images.insert(0, product.image)
+    variants = ProductVariant.objects.filter(
+        Q(product=product) | Q(variant_product=product),
+        product__shop=product.shop, variant_product__shop=product.shop,
+        variant_product__is_active=True,
+    ).select_related('product', 'variant_product')
+    return render(request, 'customer/product_detail.html', {'product': product, 'shop': profile.connected_shop, 'gallery_images': images, 'color_variants': variants})
+
+
+def _push_product_order(owner_id, order_id):
+    from notifications.push import send_web_push
+    order = ProductOrder.objects.select_related('customer__user', 'product').get(pk=order_id)
+    send_web_push(user_id=owner_id, title='New product order', body=f'{order.customer.user.get_full_name() or order.customer.phone} ordered {order.quantity} × {order.product.name}.', url='/shopkeeper/orders/', tag=f'product-order-{order.reference}')
 
 
 @customer_required

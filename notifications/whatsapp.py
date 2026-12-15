@@ -17,7 +17,7 @@ from .models import WhatsAppMessage, WhatsAppMessageAttempt
 
 
 logger = logging.getLogger(__name__)
-GRAPH_API_VERSION = 'v27.0'  # Verified against Meta's current Graph API versioning docs.
+GRAPH_API_VERSION = getattr(settings, 'META_GRAPH_API_VERSION', 'v27.0')
 REQUEST_TIMEOUT = (3.05, 20)
 PHONE_PATTERN = re.compile(r'^\+?[1-9][0-9]{7,14}$')
 TEMPLATE_NAME_PATTERN = re.compile(r'^[a-z0-9_]{1,255}$')
@@ -405,17 +405,22 @@ def send_template_message(
 
     attempt = _begin_send_attempt(message)
 
-    access_token = (getattr(settings, 'WHATSAPP_ACCESS_TOKEN', '') or '').strip()
-    phone_number_id = (getattr(settings, 'WHATSAPP_PHONE_NUMBER_ID', '') or '').strip()
+    # A shop-linked message must use that shop's explicitly connected Meta
+    # account. It must never fall back to another shop's/global business asset.
+    from .meta_integrations import get_whatsapp_credentials, mark_whatsapp_reauth_required
+    access_token, phone_number_id = get_whatsapp_credentials(shop)
+    access_token = (access_token or '').strip()
+    phone_number_id = (phone_number_id or '').strip()
     phone_id_numeric = bool(re.fullmatch(r'[0-9]{1,64}', phone_number_id))
     if not access_token or not phone_id_numeric:
+        error_code = 'SHOP_WHATSAPP_NOT_CONNECTED' if shop else 'CONFIGURATION_MISSING'
         message = _mark_failed(
-            message, code='CONFIGURATION_MISSING',
-            detail='WhatsApp Cloud API credentials are not configured correctly.',
-            configuration_diagnostics=(bool(access_token), bool(phone_number_id), phone_id_numeric),
+            message, code=error_code,
+            detail='This shop has no active WhatsApp Business connection.' if shop else 'WhatsApp Cloud API credentials are not configured correctly.',
+            configuration_diagnostics=(bool(access_token), bool(phone_number_id), phone_id_numeric) if not shop else None,
         )
         _finish_send_attempt(attempt, message=message, failed=True)
-        raise WhatsAppSendError('CONFIGURATION_MISSING', message.error_details, message)
+        raise WhatsAppSendError(error_code, message.error_details, message)
 
     template = {'name': template_name, 'language': {'code': language}}
     if body_parameters:
@@ -480,6 +485,8 @@ def send_template_message(
         if not isinstance(error, dict):
             error = {}
         meta_code = error.get('code')
+        if shop and (str(meta_code) in {'10', '190'} or response.status_code in {401, 403}):
+            mark_whatsapp_reauth_required(shop)
         log_secrets = (access_token, app_secret)
         meta_message = _safe_meta_log_value(
             error.get('message'), secrets=log_secrets, recipient_phone=phone,

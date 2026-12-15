@@ -1,7 +1,7 @@
 from django import forms
 from accounts.models import phone_validator
 from offers.models import ShopAd
-from .models import Product, Shop
+from .models import Product, ProductVariant, Shop
 
 
 class ShopForm(forms.ModelForm):
@@ -50,11 +50,41 @@ class BillCustomerDetailsForm(forms.Form):
         return '+91' + self.cleaned_data['phone']
 
 
+class MultipleFileInput(forms.FileInput):
+    allow_multiple_selected = True
+
+
+class MultipleFileField(forms.FileField):
+    def clean(self, data, initial=None):
+        if isinstance(data, (list, tuple)):
+            return [super(MultipleFileField, self).clean(item, initial) for item in data]
+        return super().clean(data, initial)
+
+
 class ProductForm(forms.ModelForm):
+    gallery_images = MultipleFileField(required=False, widget=MultipleFileInput(attrs={'multiple': True}), help_text='You can upload multiple product photos.')
     class Meta:
         model = Product
-        fields = ('name', 'image', 'price', 'discount_price', 'category', 'sizes', 'colors', 'description', 'is_new', 'is_active')
-        widgets = {'description': forms.Textarea(attrs={'rows': 4}), 'price': forms.NumberInput(attrs={'step': '0.01', 'min': '0'}), 'discount_price': forms.NumberInput(attrs={'step': '0.01', 'min': '0'})}
+        fields = ('name', 'image', 'price', 'discount_price', 'category', 'sizes', 'colors', 'stock', 'description', 'is_new', 'is_active')
+        widgets = {'description': forms.Textarea(attrs={'rows': 4}), 'price': forms.NumberInput(attrs={'step': '0.01', 'min': '0'}), 'discount_price': forms.NumberInput(attrs={'step': '0.01', 'min': '0'}), 'stock': forms.NumberInput(attrs={'min': '0', 'step': '1'})}
+
+
+class ProductVariantForm(forms.ModelForm):
+    class Meta:
+        model = ProductVariant
+        fields = ('color_name', 'variant_product')
+
+    def __init__(self, *args, shop, product, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.product = product
+        self.fields['variant_product'].queryset = Product.objects.filter(shop=shop, is_active=True).exclude(pk=product.pk).order_by('name')
+
+    def save(self, commit=True):
+        instance = super().save(commit=False)
+        instance.product = self.product
+        if commit:
+            instance.save()
+        return instance
 
 
 class ShopAdForm(forms.ModelForm):

@@ -191,6 +191,56 @@ class WhatsAppMessageAttempt(models.Model):
         constraints = [models.UniqueConstraint(fields=('message', 'attempt_number'), name='unique_whatsapp_message_attempt_number')]
 
 
+class MetaBusinessIntegration(models.Model):
+    """Per-shop Meta assets and encrypted OAuth tokens.
+
+    Tokens are ciphertext at rest and are intentionally never exposed through
+    model string representations or template fields.
+    """
+
+    class ConnectionStatus(models.TextChoices):
+        DISCONNECTED = 'DISCONNECTED', 'Disconnected'
+        CONNECTED = 'CONNECTED', 'Connected'
+        REAUTH_REQUIRED = 'REAUTH_REQUIRED', 'Reconnect required'
+
+    shop = models.OneToOneField(
+        'shops.Shop', on_delete=models.CASCADE, related_name='meta_integration',
+    )
+    instagram_status = models.CharField(
+        max_length=20, choices=ConnectionStatus.choices,
+        default=ConnectionStatus.DISCONNECTED,
+    )
+    instagram_account_id = models.CharField(max_length=64, blank=True)
+    instagram_username = models.CharField(max_length=120, blank=True)
+    instagram_token_ciphertext = models.TextField(blank=True)
+    instagram_token_expires_at = models.DateTimeField(null=True, blank=True)
+    instagram_health_checked_at = models.DateTimeField(null=True, blank=True)
+    instagram_health_message = models.CharField(max_length=120, blank=True)
+
+    whatsapp_status = models.CharField(
+        max_length=20, choices=ConnectionStatus.choices,
+        default=ConnectionStatus.DISCONNECTED,
+    )
+    whatsapp_business_account_id = models.CharField(max_length=64, blank=True)
+    whatsapp_phone_number_id = models.CharField(max_length=64, blank=True)
+    whatsapp_display_phone = models.CharField(max_length=32, blank=True)
+    whatsapp_business_name = models.CharField(max_length=180, blank=True)
+    whatsapp_token_ciphertext = models.TextField(blank=True)
+    whatsapp_token_expires_at = models.DateTimeField(null=True, blank=True)
+    whatsapp_health_checked_at = models.DateTimeField(null=True, blank=True)
+    whatsapp_health_message = models.CharField(max_length=120, blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Meta business integration'
+        verbose_name_plural = 'Meta business integrations'
+
+    def __str__(self):
+        return f'Meta integration for shop {self.shop_id}'
+
+
 class WhatsAppWorkerHeartbeat(models.Model):
     """Last heartbeat emitted by a running outbox worker process."""
 

@@ -15,7 +15,8 @@ from django.utils import timezone
 
 from accounts.models import CustomerProfile
 from shops.models import Shop
-from .models import WhatsAppMessage, WhatsAppMessageAttempt
+from .models import MetaBusinessIntegration, WhatsAppMessage, WhatsAppMessageAttempt
+from .meta_integrations import encrypt_access_token
 from .whatsapp import queue_template_message
 from .whatsapp_worker import claim_outbox_batch, recover_stale_sending
 
@@ -39,6 +40,12 @@ class WhatsAppWorkerTests(TestCase):
         self.shop = Shop.objects.create(
             owner=owner, name='Worker Shop', phone='+919876543211',
             address='1 Test Road', city='Pune', state='Maharashtra', pincode='411001',
+        )
+        MetaBusinessIntegration.objects.create(
+            shop=self.shop,
+            whatsapp_status=MetaBusinessIntegration.ConnectionStatus.CONNECTED,
+            whatsapp_phone_number_id='1234567890',
+            whatsapp_token_ciphertext=encrypt_access_token('worker-test-token'),
         )
         self.message, _ = queue_template_message(
             recipient=self.customer.phone,

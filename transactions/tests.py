@@ -19,7 +19,8 @@ from shops.models import Product, Shop
 from transactions.models import Bill, BillEditHistory, BillPayment, Credit, CreditPayment, CreditPaymentReversal
 from transactions.services import create_bill, set_bill_status
 from wallet.models import CoinLedger, CoinRedemption, CoinRedemptionRequest, CoinRule, CoinValue, Wallet
-from notifications.models import InAppNotification, WhatsAppMessage, WhatsAppMessageAttempt
+from notifications.models import InAppNotification, MetaBusinessIntegration, WhatsAppMessage, WhatsAppMessageAttempt
+from notifications.meta_integrations import encrypt_access_token
 from wallet.services import get_customer_coin_summary, get_coin_rule_for_balance
 
 User = get_user_model()
@@ -133,6 +134,12 @@ class BillFlowTests(TestCase):
         UserProfile.objects.create(user=self.owner, role=UserProfile.Role.SHOPKEEPER)
         ShopkeeperProfile.objects.create(user=self.owner, phone='9876500001')
         self.shop = Shop.objects.create(owner=self.owner, name='Bill Shop', phone='9876500001', address='1 Road', city='Pune', state='Maharashtra', pincode='411001', status=Shop.Status.APPROVED)
+        MetaBusinessIntegration.objects.create(
+            shop=self.shop,
+            whatsapp_status=MetaBusinessIntegration.ConnectionStatus.CONNECTED,
+            whatsapp_phone_number_id='1234567890',
+            whatsapp_token_ciphertext=encrypt_access_token('test-access-token'),
+        )
         self.customer_user = User.objects.create_user('bill-customer', password='StrongPass!482')
         UserProfile.objects.create(user=self.customer_user, role=UserProfile.Role.CUSTOMER)
         self.customer = CustomerProfile.objects.create(user=self.customer_user, connected_shop=self.shop, phone='9876500002')

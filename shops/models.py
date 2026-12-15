@@ -1,6 +1,8 @@
 from django.conf import settings
 from django.core.validators import MinValueValidator, RegexValidator
 from django.db import models
+from django.utils import timezone
+import uuid
 from django.utils.text import slugify
 
 
@@ -94,3 +96,43 @@ class Product(models.Model):
 
     def __str__(self):
         return f'{self.name} · {self.shop.name}'
+
+
+class ProductImage(models.Model):
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name='gallery_images')
+    image = models.ImageField(upload_to='products/gallery/')
+    position = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ('position', 'pk')
+
+
+class ProductVariant(models.Model):
+    """A sellable product in a color family, linked to its sibling products."""
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name='color_variants')
+    color_name = models.CharField(max_length=80)
+    variant_product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name='variant_of')
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=('product', 'color_name'), name='unique_product_color_variant')]
+
+
+class ProductOrder(models.Model):
+    class Status(models.TextChoices):
+        PLACED = 'PLACED', 'Placed'
+        CANCELLED = 'CANCELLED', 'Cancelled'
+
+    reference = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    shop = models.ForeignKey(Shop, on_delete=models.PROTECT, related_name='product_orders')
+    customer = models.ForeignKey('accounts.CustomerProfile', on_delete=models.PROTECT, related_name='product_orders')
+    product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name='orders')
+    variant = models.ForeignKey(ProductVariant, null=True, blank=True, on_delete=models.PROTECT, related_name='orders')
+    quantity = models.PositiveIntegerField()
+    unit_price = models.DecimalField(max_digits=10, decimal_places=2)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.PLACED, db_index=True)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ('-created_at', '-pk')
+        constraints = [models.CheckConstraint(condition=models.Q(quantity__gte=1), name='product_order_quantity_positive')]

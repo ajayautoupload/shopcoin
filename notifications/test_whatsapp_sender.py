@@ -7,7 +7,8 @@ from django.utils import timezone
 
 from accounts.models import CustomerProfile
 from shops.models import Shop
-from .models import WhatsAppMessage
+from .models import MetaBusinessIntegration, WhatsAppMessage
+from .meta_integrations import encrypt_access_token
 from .whatsapp import (
     WhatsAppIdempotencyConflict,
     WhatsAppSendError,
@@ -19,6 +20,7 @@ from .whatsapp import (
     WHATSAPP_ACCESS_TOKEN='test-access-token',
     WHATSAPP_PHONE_NUMBER_ID='1234567890',
     META_APP_SECRET='test-meta-secret',
+    PASSWORD_HASHERS=('django.contrib.auth.hashers.MD5PasswordHasher',),
 )
 class WhatsAppSenderTests(TestCase):
     def setUp(self):
@@ -29,6 +31,12 @@ class WhatsAppSenderTests(TestCase):
         self.shop = Shop.objects.create(
             owner=owner, name='Sender Test Shop', phone='+919876543211',
             address='1 Test Road', city='Pune', state='Maharashtra', pincode='411001',
+        )
+        MetaBusinessIntegration.objects.create(
+            shop=self.shop,
+            whatsapp_status=MetaBusinessIntegration.ConnectionStatus.CONNECTED,
+            whatsapp_phone_number_id='1234567890',
+            whatsapp_token_ciphertext=encrypt_access_token('test-access-token'),
         )
         self.kwargs = {
             'recipient': self.customer.phone,
@@ -149,6 +157,8 @@ class WhatsAppSenderTests(TestCase):
         self.assertEqual(raised.exception.code, 'META_190')
         self.assertEqual(raised.exception.record.status, WhatsAppMessage.Status.FAILED)
         self.assertNotIn('test-access-token', str(raised.exception))
+        integration = MetaBusinessIntegration.objects.get(shop=self.shop)
+        self.assertEqual(integration.whatsapp_status, MetaBusinessIntegration.ConnectionStatus.REAUTH_REQUIRED)
 
     @patch('notifications.whatsapp.requests.post')
     def test_timeout_is_persisted_and_secret_is_not_logged(self, post):
@@ -174,7 +184,7 @@ class WhatsAppSenderTests(TestCase):
         for index, (token, phone_id, expected) in enumerate(configurations):
             with self.subTest(token_present=bool(token), phone_id=phone_id != ''):
                 with override_settings(WHATSAPP_ACCESS_TOKEN=token, WHATSAPP_PHONE_NUMBER_ID=phone_id):
-                    kwargs = {**self.kwargs, 'idempotency_key': f'config-check:{index}'}
+                    kwargs = {**self.kwargs, 'shop': None, 'idempotency_key': f'config-check:{index}'}
                     with self.assertLogs('notifications.whatsapp', level='WARNING') as captured:
                         with self.assertRaises(WhatsAppSendError) as raised:
                             send_template_message(**kwargs)
@@ -196,6 +206,45 @@ class WhatsAppSenderTests(TestCase):
         with self.assertRaisesRegex(ValueError, 'E.164'):
             send_template_message(**kwargs)
         self.assertFalse(WhatsAppMessage.objects.exists())
+        post.assert_not_called()
+
+    @patch('notifications.whatsapp.requests.post')
+    def test_shop_message_never_falls_back_to_central_credentials(self, post):
+        MetaBusinessIntegration.objects.filter(shop=self.shop).delete()
+        with self.assertRaises(WhatsAppSendError) as raised:
+            send_template_message(**self.kwargs)
+        self.assertEqual(raised.exception.code, 'SHOP_WHATSAPP_NOT_CONNECTED')
+        post.assert_not_called()
+
+    @patch('notifications.whatsapp.requests.post')
+    def test_each_shop_uses_its_own_connected_whatsapp_account(self, post):
+        other_owner = get_user_model().objects.create_user('other-wa-owner', password='TestPassword!421')
+        other_shop = Shop.objects.create(
+            owner=other_owner, name='Other WA Shop', phone='+919876543212',
+            address='2 Test Road', city='Pune', state='Maharashtra', pincode='411002',
+        )
+        MetaBusinessIntegration.objects.create(
+            shop=other_shop,
+            whatsapp_status=MetaBusinessIntegration.ConnectionStatus.CONNECTED,
+            whatsapp_phone_number_id='9988776655',
+            whatsapp_token_ciphertext=encrypt_access_token('other-shop-token'),
+        )
+        post.return_value = self.api_response()
+        send_template_message(**{**self.kwargs, 'shop': other_shop, 'idempotency_key': 'other-shop:send:1'})
+        args, request_kwargs = post.call_args
+        self.assertEqual(args[0], 'https://graph.facebook.com/v27.0/9988776655/messages')
+        self.assertEqual(request_kwargs['headers']['Authorization'], 'Bearer other-shop-token')
+
+    @patch('notifications.whatsapp.requests.post')
+    def test_expired_shop_token_requires_reconnection_without_sending(self, post):
+        integration = MetaBusinessIntegration.objects.get(shop=self.shop)
+        integration.whatsapp_token_expires_at = timezone.now() - timezone.timedelta(seconds=1)
+        integration.save(update_fields=('whatsapp_token_expires_at',))
+        with self.assertRaises(WhatsAppSendError) as raised:
+            send_template_message(**self.kwargs)
+        self.assertEqual(raised.exception.code, 'SHOP_WHATSAPP_NOT_CONNECTED')
+        integration.refresh_from_db()
+        self.assertEqual(integration.whatsapp_status, MetaBusinessIntegration.ConnectionStatus.REAUTH_REQUIRED)
         post.assert_not_called()
 
     @patch('notifications.whatsapp.requests.post')

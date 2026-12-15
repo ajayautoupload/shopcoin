@@ -16,6 +16,7 @@ import os
 import logging
 from urllib.parse import parse_qs, unquote, urlparse
 from core.media_storage import resolve_media_storage
+from config.production import parse_bool, parse_csv, validate_production_environment
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -42,21 +43,33 @@ if local_env_file.is_file():
 
 # Local development remains usable without environment configuration.
 # Production must provide a private key and must never inherit the local development key.
-DEBUG = os.environ.get('DJANGO_DEBUG', 'true').strip().lower() == 'true'
+DJANGO_ENV = os.environ.get('DJANGO_ENV', '').strip().lower()
+RENDER_DEPLOYMENT = os.environ.get('RENDER', '').strip().lower() == 'true' or bool(
+    os.environ.get('RENDER_EXTERNAL_HOSTNAME', '').strip()
+)
+PRODUCTION_MARKER = DJANGO_ENV == 'production' or RENDER_DEPLOYMENT
+DEBUG = parse_bool('DJANGO_DEBUG', os.environ.get('DJANGO_DEBUG'), default=True)
+if PRODUCTION_MARKER and 'DJANGO_DEBUG' not in os.environ:
+    raise RuntimeError('DJANGO_DEBUG must be explicitly set to false in production.')
+if PRODUCTION_MARKER and DEBUG:
+    raise RuntimeError('DJANGO_DEBUG must be false in production.')
+IS_PRODUCTION = not DEBUG or PRODUCTION_MARKER
 SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY')
 if not SECRET_KEY:
-    if not DEBUG:
+    if IS_PRODUCTION:
         raise RuntimeError('DJANGO_SECRET_KEY must be set when DJANGO_DEBUG is false.')
     SECRET_KEY = 'django-insecure-local-shop-coin-key-change-before-production'
+
+if IS_PRODUCTION:
+    validate_production_environment(
+        os.environ, debug=DEBUG, production_marker=PRODUCTION_MARKER
+    )
 
 
 # Allowed hosts
 ALLOWED_HOSTS = [
     host.strip()
-    for host in os.environ.get(
-        'DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1'
-    ).split(',')
-    if host.strip()
+    for host in parse_csv(os.environ.get('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1'))
 ]
 
 # Render hostname
@@ -73,10 +86,7 @@ for host in ['shopcoin.in', 'www.shopcoin.in']:
 # CSRF trusted origins
 CSRF_TRUSTED_ORIGINS = [
     origin.strip()
-    for origin in os.environ.get(
-        'DJANGO_CSRF_TRUSTED_ORIGINS', ''
-    ).split(',')
-    if origin.strip()
+    for origin in parse_csv(os.environ.get('DJANGO_CSRF_TRUSTED_ORIGINS', ''))
 ]
 
 # Render URL
@@ -124,7 +134,6 @@ WEBPUSH_VAPID_PRIVATE_KEY = os.environ.get('WEBPUSH_VAPID_PRIVATE_KEY', '').stri
 WEBPUSH_VAPID_SUBJECT = os.environ.get('WEBPUSH_VAPID_SUBJECT', '').strip()
 WEBPUSH_ENABLED = bool(WEBPUSH_VAPID_PUBLIC_KEY and WEBPUSH_VAPID_PRIVATE_KEY and WEBPUSH_VAPID_SUBJECT)
 ASGI_APPLICATION = 'config.asgi.application'
-IS_PRODUCTION = not DEBUG or bool(render_hostname) or os.environ.get('RENDER', '').strip().lower() == 'true'
 if IS_PRODUCTION and not REDIS_URL:
     raise RuntimeError('REDIS_URL must be configured in production for messaging WebSockets.')
 if REDIS_URL:
@@ -151,7 +160,7 @@ AWS_QUERYSTRING_AUTH = MEDIA_STORAGE['querystring_auth']
 if MEDIA_STORAGE_TEMPORARY_FALLBACK:
     logging.getLogger('django').warning(
         'Permanent media storage is not configured. Using TEMPORARY local filesystem media; '
-        'uploads can disappear when the Render instance restarts or redeploys.'
+        'uploads can disappear when the production instance restarts or is replaced.'
     )
 
 if MEDIA_STORAGE_PARTIALLY_CONFIGURED:
@@ -224,7 +233,10 @@ if database_url:
         for key, values in parse_qs(parsed_database_url.query).items()
     }
 
-    if not DEBUG:
+    if IS_PRODUCTION:
+        requested_sslmode = database_options.get('sslmode', '').lower()
+        if requested_sslmode and requested_sslmode not in ('require', 'verify-ca', 'verify-full'):
+            raise RuntimeError('Production PostgreSQL connections must require TLS.')
         database_options.setdefault('sslmode', 'require')
 
     DATABASES = {
@@ -243,7 +255,6 @@ if database_url:
             ),
         }
     }
-
 else:
     # Preserve the existing local SQLite setup until a DATABASE_URL is set.
     DATABASES = {
@@ -252,6 +263,9 @@ else:
             'NAME': Path(os.environ.get('DJANGO_DB_PATH', BASE_DIR / 'db.sqlite3')),
         }
     }
+
+if IS_PRODUCTION and DATABASES['default']['ENGINE'] != 'django.db.backends.postgresql':
+    raise RuntimeError('Production requires PostgreSQL; SQLite is supported only for local development.')
 
 
 # Password validation
@@ -335,13 +349,27 @@ STORAGES = {
 }
 
 
-if not DEBUG:
-    # Render terminates HTTPS before forwarding requests to the WSGI server.
+if IS_PRODUCTION:
+    # Caddy/Render terminates HTTPS and must set X-Forwarded-Proto accurately.
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
     SECURE_SSL_REDIRECT = True
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
     SECURE_HSTS_SECONDS = int(os.environ.get('DJANGO_SECURE_HSTS_SECONDS', '3600'))
+    if SECURE_HSTS_SECONDS < 0:
+        raise RuntimeError('DJANGO_SECURE_HSTS_SECONDS must be zero or greater.')
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = parse_bool(
+        'DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS',
+        os.environ.get('DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS'), default=False,
+    )
+    SECURE_HSTS_PRELOAD = parse_bool(
+        'DJANGO_SECURE_HSTS_PRELOAD',
+        os.environ.get('DJANGO_SECURE_HSTS_PRELOAD'), default=False,
+    )
+    if SECURE_HSTS_PRELOAD and (not SECURE_HSTS_INCLUDE_SUBDOMAINS or SECURE_HSTS_SECONDS < 31536000):
+        raise RuntimeError('HSTS preload requires includeSubDomains and at least one year of HSTS.')
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
 
 
 LOGIN_URL = 'accounts:login'
@@ -359,7 +387,12 @@ WHATSAPP_ACCESS_TOKEN = os.environ.get('WHATSAPP_ACCESS_TOKEN', '').strip()
 WHATSAPP_PHONE_NUMBER_ID = os.environ.get('WHATSAPP_PHONE_NUMBER_ID', '').strip()
 WHATSAPP_VERIFY_TOKEN = os.environ.get('WHATSAPP_VERIFY_TOKEN', '').strip()
 META_APP_SECRET = os.environ.get('META_APP_SECRET', '').strip()
+META_APP_ID = os.environ.get('META_APP_ID', '').strip()
+META_GRAPH_API_VERSION = os.environ.get('META_GRAPH_API_VERSION', 'v27.0').strip()
+INSTAGRAM_REDIRECT_URI = os.environ.get('INSTAGRAM_REDIRECT_URI', '').strip()
+WHATSAPP_EMBEDDED_SIGNUP_CONFIG_ID = os.environ.get('WHATSAPP_EMBEDDED_SIGNUP_CONFIG_ID', '').strip()
 WHATSAPP_BILL_TEMPLATE_NAME = os.environ.get('WHATSAPP_BILL_TEMPLATE_NAME', '').strip()
+WHATSAPP_MANUAL_BILL_TEMPLATE_NAME = os.environ.get('WHATSAPP_MANUAL_BILL_TEMPLATE_NAME', '').strip()
 WHATSAPP_MAX_RETRIES = max(0, int(os.environ.get('WHATSAPP_MAX_RETRIES', '5')))
 WHATSAPP_RETRY_BASE_SECONDS = max(1, int(os.environ.get('WHATSAPP_RETRY_BASE_SECONDS', '30')))
 WHATSAPP_RETRY_MAX_SECONDS = max(1, int(os.environ.get('WHATSAPP_RETRY_MAX_SECONDS', '3600')))

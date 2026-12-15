@@ -89,6 +89,18 @@ class PWAConfigurationTests(TestCase):
         self.assertEqual(worker['Service-Worker-Allowed'], '/')
         self.assertIn(b"fetch(new Request(event.request, { cache: 'no-store' }))", worker.content)
         self.assertNotIn(b'caches.put', worker.content)
+        from PIL import Image
+        apple_icon = settings.BASE_DIR / 'static' / 'images' / 'apple-touch-icon.png'
+        self.assertEqual(Image.open(apple_icon).size, (180, 180))
+        home = self.client.get('/')
+        self.assertContains(home, 'apple-mobile-web-app-capable')
+        self.assertContains(home, 'apple-mobile-web-app-title')
+        self.assertContains(home, 'apple-touch-icon.png')
+        install_script = (settings.BASE_DIR / 'static' / 'js' / 'pwa-install.js').read_text(encoding='utf-8')
+        self.assertLess(install_script.index("navigator.serviceWorker.register"), install_script.index("const card ="))
+        self.assertIn("navigator.standalone === true", install_script)
+        chat_script = (settings.BASE_DIR / 'static' / 'js' / 'chat.js').read_text(encoding='utf-8')
+        self.assertIn('First install ShopCoin from Safari using Share → Add to Home Screen', chat_script)
 
     def test_installed_start_route_resolves_to_user_role_dashboard(self):
         self.client.force_login(self.customer)
